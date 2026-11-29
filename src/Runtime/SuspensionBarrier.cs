@@ -1,6 +1,6 @@
 namespace DurableExecutionMachine.Runtime;
 
-// counts the subflows that are running. a suspension is complete when none are running
+// counts the subflows (Total) and those of them that are not suspended (Running). a suspension is complete when none are running
 internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
 {
     private readonly Lock _lock = new();
@@ -9,6 +9,9 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private TaskCompletionSource? _released;
     private TaskCompletionSource? _allSuspended;
 
+    // subflows that have entered and not yet left, whether running or suspended
+    public int Total { get; private set; }
+    // subflows that are not suspended. never more than Total
     public int Running { get; private set; }
 
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
@@ -25,10 +28,23 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     public void Enter()
     {
         lock (_lock)
+        {
+            Total++;
             Running++;
+        }
     }
 
-    public async Task EnterWhenReleased(ExecutionScopeId? timeoutId = null)
+    // the subflow has completed
+    public void Leave()
+    {
+        lock (_lock)
+        {
+            Total--;
+            StopRunningWhileLocked();
+        }
+    }
+
+    private async Task ResumeWhenReleased(ExecutionScopeId? timeoutId = null)
     {
         while (true)
         {
@@ -51,13 +67,13 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
     }
 
-    public void Leave()
+    private void Suspend()
     {
         lock (_lock)
-            LeaveWhileLocked();
+            StopRunningWhileLocked();
     }
 
-    private void LeaveWhileLocked()
+    private void StopRunningWhileLocked()
     {
         Running--;
         if (Running == 0)
@@ -74,8 +90,8 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             if (_released == null)
                 return;
 
-        Leave();
-        await EnterWhenReleased();
+        Suspend();
+        await ResumeWhenReleased();
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
@@ -89,14 +105,14 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return;
         }
 
-        Leave();
+        Suspend();
         try
         {
             await task;
         }
         finally
         {
-            await EnterWhenReleased();
+            await ResumeWhenReleased();
         }
     }
 
@@ -108,14 +124,14 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return await task;
         }
 
-        Leave();
+        Suspend();
         try
         {
             return await task;
         }
         finally
         {
-            await EnterWhenReleased();
+            await ResumeWhenReleased();
         }
     }
 
@@ -135,7 +151,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         lock (_lock)
         {
             timeoutsManager.RegisterTimeout(timeoutId, timeout, () => timedOut.TrySetResult());
-            LeaveWhileLocked();
+            StopRunningWhileLocked();
         }
 
         try
@@ -149,7 +165,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
         finally
         {
-            await EnterWhenReleased(timeoutId);
+            await ResumeWhenReleased(timeoutId);
         }
     }
 

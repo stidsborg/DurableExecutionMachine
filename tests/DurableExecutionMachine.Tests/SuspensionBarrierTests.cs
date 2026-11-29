@@ -89,4 +89,28 @@ public class SuspensionBarrierTests
         Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
         Assert.AreEqual(1, barrier.Running);
     }
+
+    [TestMethod]
+    public async Task SuspendedSubflow_CountsInTotal_ButNotInRunning()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var barrier = new SuspensionBarrier(timeoutsManager);
+        barrier.Enter();
+        barrier.Enter();
+
+        var waited = new TaskCompletionSource();
+        var wait = barrier.SuspendedWhile(waited.Task);
+
+        Assert.AreEqual(2, barrier.Total);
+        Assert.AreEqual(1, barrier.Running);
+
+        waited.SetResult();
+        await wait.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(2, barrier.Running);
+
+        barrier.Leave();
+        barrier.Leave();
+        Assert.AreEqual(0, barrier.Total);
+        Assert.AreEqual(0, barrier.Running);
+    }
 }
