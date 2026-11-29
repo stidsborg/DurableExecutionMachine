@@ -34,17 +34,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
     }
 
-    // the subflow has completed
-    public void Leave()
-    {
-        lock (_lock)
-        {
-            Total--;
-            StopRunningWhileLocked();
-        }
-    }
-
-    private async Task ResumeWhenReleased(ExecutionScopeId? timeoutId = null)
+    public async Task EnterWhenReleased(ExecutionScopeId? timeoutId = null)
     {
         while (true)
         {
@@ -67,13 +57,17 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
     }
 
-    private void Suspend()
+    // the subflow has completed
+    public void Leave()
     {
         lock (_lock)
-            StopRunningWhileLocked();
+        {
+            Total--;
+            LeaveWhileLocked();
+        }
     }
 
-    private void StopRunningWhileLocked()
+    private void LeaveWhileLocked()
     {
         Running--;
         if (Running == 0)
@@ -90,8 +84,9 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             if (_released == null)
                 return;
 
-        Suspend();
-        await ResumeWhenReleased();
+        lock (_lock)
+            LeaveWhileLocked();
+        await EnterWhenReleased();
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
@@ -105,14 +100,15 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return;
         }
 
-        Suspend();
+        lock (_lock)
+            LeaveWhileLocked();
         try
         {
             await task;
         }
         finally
         {
-            await ResumeWhenReleased();
+            await EnterWhenReleased();
         }
     }
 
@@ -124,14 +120,15 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return await task;
         }
 
-        Suspend();
+        lock (_lock)
+            LeaveWhileLocked();
         try
         {
             return await task;
         }
         finally
         {
-            await ResumeWhenReleased();
+            await EnterWhenReleased();
         }
     }
 
@@ -151,7 +148,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         lock (_lock)
         {
             timeoutsManager.RegisterTimeout(timeoutId, timeout, () => timedOut.TrySetResult());
-            StopRunningWhileLocked();
+            LeaveWhileLocked();
         }
 
         try
@@ -165,7 +162,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
         finally
         {
-            await ResumeWhenReleased(timeoutId);
+            await EnterWhenReleased(timeoutId);
         }
     }
 
