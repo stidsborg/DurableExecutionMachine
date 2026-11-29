@@ -1,6 +1,6 @@
-namespace DurableExecutionMachine.Utils;
+namespace DurableExecutionMachine.Runtime;
 
-internal sealed class AsyncSignal
+internal sealed class SyncSlot
 {
     private TaskCompletionSource _waitingTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _lock = new();
@@ -11,7 +11,7 @@ internal sealed class AsyncSignal
             return _waitingTcs.Task;
     }
 
-    public TaskCompletionSource MoveNext()
+    public TaskCompletionSource Take()
     {
         TaskCompletionSource tcs;
         lock (_lock)

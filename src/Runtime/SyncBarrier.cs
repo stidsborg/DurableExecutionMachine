@@ -1,5 +1,3 @@
-using DurableExecutionMachine.Utils;
-
 namespace DurableExecutionMachine.Runtime;
 
 // lets a subflow wait until its current state has been persisted.
@@ -8,7 +6,7 @@ namespace DurableExecutionMachine.Runtime;
 internal sealed class SyncBarrier
 {
     private readonly Lock _lock = new();
-    private readonly AsyncSignal _nextSync = new();
+    private readonly SyncSlot _nextSync = new();
     private TaskCompletionSource? _syncing;
 
     // completed while a sync is requested that no started sync covers
@@ -55,7 +53,7 @@ internal sealed class SyncBarrier
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _syncing = _nextSync.MoveNext();
+            _syncing = _nextSync.Take();
             // the starting sync covers every request made so far
             if (_requested.Task.IsCompleted)
                 _requested = NewTcs();
@@ -86,7 +84,7 @@ internal sealed class SyncBarrier
             _isRequested = false;
             syncing = _syncing;
             _syncing = null;
-            next = _nextSync.MoveNext();
+            next = _nextSync.Take();
         }
 
         var disposed = new ObjectDisposedException(nameof(SyncBarrier));
