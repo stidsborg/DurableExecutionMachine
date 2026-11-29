@@ -96,9 +96,9 @@ internal class Messages
         });
 
         if (timeoutAt is null)
-            return await _states.SuspensionBarrier.SuspendedWhile(tcs.Task);
+            return await _states.SuspensionBarrier.SuspendedWhile(messageId, tcs.Task);
 
-        if (!await _states.SuspensionBarrier.SuspendedUntil(tcs.Task, timeoutId, timeoutAt.Value))
+        if (!await _states.SuspensionBarrier.SuspendedUntil(messageId, tcs.Task, timeoutId, timeoutAt.Value))
             return await tcs.Task;
 
         lock (_lock)
