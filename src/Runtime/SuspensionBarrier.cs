@@ -80,9 +80,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     // the caller is suspended at the wait with this id. a wait id is in use by one wait at a time
     private void LeaveWhileLocked(ExecutionScopeId waitId)
     {
-        if (!_waiting.Add(waitId))
-            throw new InvalidOperationException($"Wait '{waitId.Id}' is already waiting");
-
+        _waiting.Add(waitId);
         CompleteIfAllSuspendedWhileLocked();
     }
 

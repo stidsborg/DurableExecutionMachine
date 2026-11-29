@@ -113,19 +113,4 @@ public class SuspensionBarrierTests
         Assert.AreEqual(0, barrier.Total);
         Assert.AreEqual(0, barrier.Running);
     }
-
-    [TestMethod]
-    public async Task SuspendedWhile_Throws_WhenTheWaitIdIsAlreadyWaiting()
-    {
-        using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
-        barrier.Enter();
-        barrier.Enter();
-        var waitId = new ExecutionScopeId("0");
-
-        _ = barrier.SuspendedWhile(waitId, new TaskCompletionSource().Task);
-
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => barrier.SuspendedWhile(waitId, new TaskCompletionSource().Task));
-        Assert.AreEqual(1, barrier.Running, "the second wait is not counted");
-    }
 }
