@@ -30,21 +30,12 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         get
         {
             lock (_lock)
-                return RunningWhileLocked;
+                return _total - _waiting.Count;
         }
     }
-
-    private int RunningWhileLocked => _total - _waiting.Count;
 
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
-    public bool AllSuspended
-    {
-        get
-        {
-            lock (_lock)
-                return RunningWhileLocked == 0;
-        }
-    }
+    public bool AllSuspended => Running == 0;
 
     // the caller is already running, so a suspension cannot complete before the new subflow is counted
     public void Enter()
@@ -95,9 +86,10 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         CompleteIfAllSuspendedWhileLocked();
     }
 
+    // Running takes the lock again, which is fine as the lock is reentrant
     private void CompleteIfAllSuspendedWhileLocked()
     {
-        if (RunningWhileLocked == 0)
+        if (Running == 0)
         {
             // reset, so a later wait waits for the next time no subflow is running
             _allSuspended?.TrySetResult();
@@ -219,7 +211,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     {
         lock (_lock)
         {
-            if (RunningWhileLocked == 0)
+            if (Running == 0)
                 return Task.CompletedTask;
 
             _allSuspended ??= NewTcs();
