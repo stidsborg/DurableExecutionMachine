@@ -1,6 +1,6 @@
 namespace DurableExecutionMachine.Runtime;
 
-// counts the subflows that are running. a suspension is complete when none are running
+// counts the subflows (Total) and those of them that are not suspended (Running). a suspension is complete when none are running
 internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
 {
     private readonly Lock _lock = new();
@@ -9,6 +9,9 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private TaskCompletionSource? _released;
     private TaskCompletionSource? _allSuspended;
 
+    // subflows that have entered and not yet left, whether running or suspended
+    public int Total { get; private set; }
+    // subflows that are not suspended. never more than Total
     public int Running { get; private set; }
 
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
@@ -25,7 +28,10 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     public void Enter()
     {
         lock (_lock)
+        {
+            Total++;
             Running++;
+        }
     }
 
     public async Task EnterWhenReleased(ExecutionScopeId? timeoutId = null)
@@ -51,10 +57,14 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
     }
 
+    // the subflow has completed
     public void Leave()
     {
         lock (_lock)
+        {
+            Total--;
             LeaveWhileLocked();
+        }
     }
 
     private void LeaveWhileLocked()
@@ -74,7 +84,8 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             if (_released == null)
                 return;
 
-        Leave();
+        lock (_lock)
+            LeaveWhileLocked();
         await EnterWhenReleased();
     }
 
@@ -89,7 +100,8 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return;
         }
 
-        Leave();
+        lock (_lock)
+            LeaveWhileLocked();
         try
         {
             await task;
@@ -108,7 +120,8 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             return await task;
         }
 
-        Leave();
+        lock (_lock)
+            LeaveWhileLocked();
         try
         {
             return await task;
