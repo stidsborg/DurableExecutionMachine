@@ -1,6 +1,7 @@
 namespace DurableExecutionMachine.Runtime;
 
-// counts the subflows (Total) and those of them that are not suspended (Running). a suspension is complete when none are running
+// counts the subflows (Total) and tracks the waits they are suspended at by the waits' ids (Running is Total minus the waits).
+// a suspension is complete when none are running
 internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
 {
     private readonly Lock _lock = new();
@@ -10,31 +11,40 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private TaskCompletionSource? _allSuspended;
 
     // subflows that have entered and not yet left, whether running or suspended
-    public int Total { get; private set; }
-    // subflows that are not suspended. never more than Total
-    public int Running { get; private set; }
+    private int _total;
+    // the ids of the waits the subflows are suspended at, one per suspended subflow
+    private readonly HashSet<ExecutionScopeId> _waiting = [];
 
-    // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
-    public bool AllSuspended
+    public int Total
     {
         get
         {
             lock (_lock)
-                return Running == 0;
+                return _total;
         }
     }
+
+    // subflows that are not suspended. never more than Total
+    public int Running
+    {
+        get
+        {
+            lock (_lock)
+                return _total - _waiting.Count;
+        }
+    }
+
+    // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
+    public bool AllSuspended => Running == 0;
 
     // the caller is already running, so a suspension cannot complete before the new subflow is counted
     public void Enter()
     {
         lock (_lock)
-        {
-            Total++;
-            Running++;
-        }
+            _total++;
     }
 
-    public async Task EnterWhenReleased(ExecutionScopeId? timeoutId = null)
+    public async Task EnterWhenReleased(ExecutionScopeId waitId, ExecutionScopeId? timeoutId = null)
     {
         while (true)
         {
@@ -43,7 +53,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             {
                 if (_released == null)
                 {
-                    Running++;
+                    _waiting.Remove(waitId);
                     // removed together with counting the subflow as running, so a fired timeout counts until then
                     if (timeoutId != null)
                         timeoutsManager.CancelTimeout(timeoutId);
@@ -62,14 +72,21 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     {
         lock (_lock)
         {
-            Total--;
-            LeaveWhileLocked();
+            _total--;
+            CompleteIfAllSuspendedWhileLocked();
         }
     }
 
-    private void LeaveWhileLocked()
+    // the caller is suspended at the wait with this id. a wait id is in use by one wait at a time
+    private void LeaveWhileLocked(ExecutionScopeId waitId)
     {
-        Running--;
+        _waiting.Add(waitId);
+        CompleteIfAllSuspendedWhileLocked();
+    }
+
+    // Running takes the lock again, which is fine as the lock is reentrant
+    private void CompleteIfAllSuspendedWhileLocked()
+    {
         if (Running == 0)
         {
             // reset, so a later wait waits for the next time no subflow is running
@@ -78,68 +95,69 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
     }
 
-    public async Task SuspendIfNeeded()
+    public async Task SuspendIfNeeded(ExecutionScopeId waitId)
     {
         lock (_lock)
             if (_released == null)
                 return;
 
         lock (_lock)
-            LeaveWhileLocked();
-        await EnterWhenReleased();
+            LeaveWhileLocked(waitId);
+        await EnterWhenReleased(waitId);
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
     // a task that has already completed is no wait: the caller stays running, unless a suspension is requested
-    public async Task SuspendedWhile(Task task)
+    public async Task SuspendedWhile(ExecutionScopeId waitId, Task task)
     {
         if (task.IsCompleted)
         {
-            await SuspendIfNeeded();
+            await SuspendIfNeeded(waitId);
             await task; // rethrows if the task failed or was cancelled
             return;
         }
 
         lock (_lock)
-            LeaveWhileLocked();
+            LeaveWhileLocked(waitId);
         try
         {
             await task;
         }
         finally
         {
-            await EnterWhenReleased();
+            await EnterWhenReleased(waitId);
         }
     }
 
-    public async Task<T> SuspendedWhile<T>(Task<T> task)
+    public async Task<T> SuspendedWhile<T>(ExecutionScopeId waitId, Task<T> task)
     {
         if (task.IsCompleted)
         {
-            await SuspendIfNeeded();
+            await SuspendIfNeeded(waitId);
             return await task;
         }
 
         lock (_lock)
-            LeaveWhileLocked();
+            LeaveWhileLocked(waitId);
         try
         {
             return await task;
         }
         finally
         {
-            await EnterWhenReleased();
+            await EnterWhenReleased(waitId);
         }
     }
 
     // as SuspendedWhile, but also completes when the timeout fires. returns true if the timeout fired before the task completed.
+    // waitId and timeoutId are the same for a Delay, but not for a message wait.
     // the timeout is registered when the caller counts as suspended and removed when it is running again.
     // as for SuspendedWhile, a task that has already completed is no wait, and its timeout is never registered
-    public async Task<bool> SuspendedUntil(Task task, ExecutionScopeId timeoutId, DateTime timeout)
+    public async Task<bool> SuspendedUntil(ExecutionScopeId waitId, Task task, ExecutionScopeId timeoutId, DateTime timeout)
     {
         if (task.IsCompleted)
         {
-            await SuspendIfNeeded();
+            await SuspendIfNeeded(waitId);
             await task;
             return false;
         }
@@ -148,7 +166,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         lock (_lock)
         {
             timeoutsManager.RegisterTimeout(timeoutId, timeout, () => timedOut.TrySetResult());
-            LeaveWhileLocked();
+            LeaveWhileLocked(waitId);
         }
 
         try
@@ -162,7 +180,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         }
         finally
         {
-            await EnterWhenReleased(timeoutId);
+            await EnterWhenReleased(waitId, timeoutId);
         }
     }
 

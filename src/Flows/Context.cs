@@ -23,9 +23,10 @@ public class Context
     }
 
     public Task<T> Capture<T>(Func<Task<T>> work, bool flush = true)
+        => Capture(Scope.GetNextId(), work, flush);
+
+    private Task<T> Capture<T>(ExecutionScopeId id, Func<Task<T>> work, bool flush)
     {
-        var id = Scope.GetNextId();
-        
         async Task<T> ExecuteWork()
         {
             Scope.SetParent(id);
@@ -85,17 +86,18 @@ public class Context
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
         await using var cancellation = cancellationToken.Register(() => cancelled.TrySetException(new OperationCanceledException(cancellationToken)));
-        await _suspensionBarrier.SuspendedUntil(cancelled.Task, timeoutId, timeoutAt);
+        await _suspensionBarrier.SuspendedUntil(timeoutId, cancelled.Task, timeoutId, timeoutAt);
     }
     
     private async Task<T> Parallel<T>(Func<Task<T>> subTask, bool flush = true)
     {
+        var subflowId = Scope.GetNextId();
         _suspensionBarrier.Enter();
         try
         {
-            return await Capture(async () =>
+            return await Capture(subflowId, async () =>
             {
-                await _suspensionBarrier.SuspendIfNeeded();
+                await _suspensionBarrier.SuspendIfNeeded(subflowId);
                 return await subTask();
             }, flush);
         }
@@ -106,13 +108,16 @@ public class Context
     }
 
     public Task<T[]> WhenAll<T>(IEnumerable<Func<Task<T>>> children, bool flush = true)
-        => Capture(async () =>
+    {
+        var id = Scope.GetNextId();
+        return Capture(id, async () =>
         {
             var tasks = children.Select(child => Parallel(child, flush)).ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
-            return await _suspensionBarrier.SuspendedWhile(Task.WhenAll(tasks));
+            return await _suspensionBarrier.SuspendedWhile(id, Task.WhenAll(tasks));
         }, flush);
+    }
 
     // the first child to finish wins, whether it succeeds or fails. the others are cancelled and still joined, so a child must pass
     // its token to its waits or the join blocks until they complete. cancellationToken is the token of an outer WhenAny, if any
@@ -124,7 +129,8 @@ public class Context
         if (childArray.Length == 0)
             throw new ArgumentException("WhenAny needs at least one child", nameof(children));
 
-        return Capture(async () =>
+        var id = Scope.GetNextId();
+        return Capture(id, async () =>
         {
             var winnerIndexId = Scope.GetNextId();
             var hasWinner = _states.TryGet(winnerIndexId, out int winnerIndex);
@@ -142,7 +148,7 @@ public class Context
             
             if (!hasWinner)
             {
-                var first = await _suspensionBarrier.SuspendedWhile(Task.WhenAny(tasks));
+                var first = await _suspensionBarrier.SuspendedWhile(winnerIndexId, Task.WhenAny(tasks));
                 winnerIndex = Array.IndexOf(tasks, first);
 
                 // stored before the losers are cancelled, so a restart during the join cancels them again
@@ -152,7 +158,7 @@ public class Context
             await cancellation.CancelAsync();
             try
             {
-                await _suspensionBarrier.SuspendedWhile(Task.WhenAll(tasks));
+                await _suspensionBarrier.SuspendedWhile(id, Task.WhenAll(tasks));
             }
             catch
             {
