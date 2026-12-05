@@ -55,9 +55,10 @@ public class WhenAnyTests
     {
         var states = NewStates();
         var timeoutsManager = new TimeoutsManager();
-        var messages = new Messages(states, timeoutsManager, () => DateTime.UtcNow);
+        var subflowExecutions = new SubflowExecutions(new SyncFlag());
+        var messages = new Messages(states, subflowExecutions, timeoutsManager, () => DateTime.UtcNow);
         messages.Initialize();
-        var ctx = CreateContext(states, new SuspensionBarrier(timeoutsManager), messages);
+        var ctx = CreateContext(states, new SuspensionBarrier(timeoutsManager), messages, subflowExecutions);
 
         var winner = await ctx.WhenAny([
             async ct => await ctx.Message<string>(ct),
@@ -327,10 +328,13 @@ public class WhenAnyTests
     private static Context CreateContext(
         States states,
         SuspensionBarrier suspensionBarrier,
-        Messages? messages = null)
+        Messages? messages = null,
+        SubflowExecutions? subflowExecutions = null)
     {
-        var ctx = new Context(new ExecutionScope(), states, messages!, suspensionBarrier, utcNow: () => DateTime.UtcNow);
+        subflowExecutions ??= new SubflowExecutions(new SyncFlag());
+        var ctx = new Context(new ExecutionScope(), states, messages!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
+        subflowExecutions.Started();
         return ctx;
     }
 }

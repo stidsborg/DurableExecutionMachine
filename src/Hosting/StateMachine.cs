@@ -9,6 +9,8 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly Func<TFlow, TParam, Context, Task<TResult>> _startFlow;
     private readonly States _states;
     private readonly SuspensionBarrier _suspensionBarrier;
+    private readonly SyncFlag _suspensionFlag = new();
+    private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     
     private TFlow _flow;
@@ -28,14 +30,15 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         _states = states;
         _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
-        Context = CreateContext(states, suspensionBarrier, timeoutsManager, utcNow);
+        _subflowExecutions = new SubflowExecutions(_suspensionFlag);
+        Context = CreateContext(states, suspensionBarrier, _subflowExecutions, timeoutsManager, utcNow);
     }
 
-    private static Context CreateContext(States states, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager, UtcNow utcNow)
+    private static Context CreateContext(States states, SuspensionBarrier suspensionBarrier, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, UtcNow utcNow)
     {
-        var messages = new Messages(states, timeoutsManager, utcNow);
+        var messages = new Messages(states, subflowExecutions, timeoutsManager, utcNow);
         messages.Initialize();
-        return new Context(new ExecutionScope(), states, messages, suspensionBarrier, utcNow);
+        return new Context(new ExecutionScope(), states, messages, suspensionBarrier, subflowExecutions, utcNow);
     }
     
     //can this work with multiple threads?
@@ -166,12 +169,14 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         _suspensionBarrier.Enter();
         Context.Scope.SetRoot();
+        var subflow = _subflowExecutions.Started();
         try
         {
             return await _startFlow(flow, param, Context);
         }
         finally
         {
+            _subflowExecutions.Completed(subflow);
             _suspensionBarrier.Leave();
         }
     }

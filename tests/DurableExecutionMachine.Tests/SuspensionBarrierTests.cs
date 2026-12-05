@@ -14,7 +14,7 @@ public class SuspensionBarrierTests
         var timeout = DateTime.UtcNow;
 
         barrier.RequestSuspension();
-        var wait = barrier.SuspendedUntil(new ExecutionScopeId("0"), new TaskCompletionSource().Task, new ExecutionScopeId("0"), timeout);
+        var wait = barrier.SuspendedUntil(NewSubflow(), new TaskCompletionSource().Task, new ExecutionScopeId("0"), timeout);
         timeoutsManager.NotifyExpiredTimeouts();
 
         Assert.IsFalse(wait.IsCompleted, "the timeout fired, but the subflow is held by the suspension");
@@ -34,7 +34,7 @@ public class SuspensionBarrierTests
         barrier.Enter();
         var completed = new TaskCompletionSource();
 
-        var wait = barrier.SuspendedUntil(new ExecutionScopeId("0"), completed.Task, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(1));
+        var wait = barrier.SuspendedUntil(NewSubflow(), completed.Task, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(1));
         completed.SetResult();
 
         Assert.IsFalse(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -50,8 +50,8 @@ public class SuspensionBarrierTests
         barrier.Enter();
         var allSuspended = barrier.WaitForAllSuspended();
 
-        Assert.AreEqual(5, await barrier.SuspendedWhile(new ExecutionScopeId("0"), Task.FromResult(5)));
-        await barrier.SuspendedWhile(new ExecutionScopeId("0"), Task.CompletedTask);
+        Assert.AreEqual(5, await barrier.SuspendedWhile(NewSubflow(), Task.FromResult(5)));
+        await barrier.SuspendedWhile(NewSubflow(), Task.CompletedTask);
 
         Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
         Assert.AreEqual(1, barrier.Running);
@@ -65,7 +65,7 @@ public class SuspensionBarrierTests
         barrier.Enter();
 
         barrier.RequestSuspension();
-        var wait = barrier.SuspendedWhile(new ExecutionScopeId("0"), Task.FromResult(5));
+        var wait = barrier.SuspendedWhile(NewSubflow(), Task.FromResult(5));
 
         await barrier.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsFalse(wait.IsCompleted, "the caller is held by the suspension");
@@ -83,7 +83,7 @@ public class SuspensionBarrierTests
         barrier.Enter();
         var allSuspended = barrier.WaitForAllSuspended();
 
-        Assert.IsFalse(await barrier.SuspendedUntil(new ExecutionScopeId("0"), Task.CompletedTask, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(-1)));
+        Assert.IsFalse(await barrier.SuspendedUntil(NewSubflow(), Task.CompletedTask, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(-1)));
 
         Assert.IsNull(timeoutsManager.MinimumTimeout);
         Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
@@ -99,7 +99,7 @@ public class SuspensionBarrierTests
         barrier.Enter();
 
         var waited = new TaskCompletionSource();
-        var wait = barrier.SuspendedWhile(new ExecutionScopeId("0"), waited.Task);
+        var wait = barrier.SuspendedWhile(NewSubflow(), waited.Task);
 
         Assert.AreEqual(2, barrier.Total);
         Assert.AreEqual(1, barrier.Running);
@@ -113,4 +113,28 @@ public class SuspensionBarrierTests
         Assert.AreEqual(0, barrier.Total);
         Assert.AreEqual(0, barrier.Running);
     }
+
+    [TestMethod]
+    public async Task Release_HandsReadySubflowOver_EvenIfASuspensionIsRequestedRightAfter()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var barrier = new SuspensionBarrier(timeoutsManager);
+        barrier.Enter();
+        var subflow = NewSubflow();
+
+        barrier.RequestSuspension();
+        var wait = barrier.SuspendedWhile(subflow, Task.FromResult(5));
+        await barrier.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
+
+        // suspended again before the released subflow's continuation has run
+        barrier.Release();
+        barrier.RequestSuspension();
+
+        Assert.AreEqual(SubflowExecutionStatus.Executing, subflow.CurrentStatus);
+        Assert.IsFalse(barrier.AllSuspended, "the released subflow runs to its next wait before the new suspension completes");
+        Assert.AreEqual(5, await wait.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    private static SubflowExecution NewSubflow() => new(new SyncSlot(), new SyncFlag());
 }

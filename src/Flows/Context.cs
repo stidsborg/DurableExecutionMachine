@@ -8,17 +8,19 @@ public class Context
     private readonly States _states;
     private readonly Messages _messages;
     private readonly SuspensionBarrier _suspensionBarrier;
+    private readonly SubflowExecutions _subflowExecutions;
     private readonly UtcNow _utcNow;
     
     internal ExecutionScope Scope { get; }
     internal Messages Messages => _messages;
     
-    internal Context(ExecutionScope scope, States states, Messages messages, SuspensionBarrier suspensionBarrier, UtcNow utcNow)
+    internal Context(ExecutionScope scope, States states, Messages messages, SuspensionBarrier suspensionBarrier, SubflowExecutions subflowExecutions, UtcNow utcNow)
     {
         _states = states;
         Scope = scope;
         _messages = messages;
         _suspensionBarrier = suspensionBarrier;
+        _subflowExecutions = subflowExecutions;
         _utcNow = utcNow;
     }
 
@@ -86,23 +88,26 @@ public class Context
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
         await using var cancellation = cancellationToken.Register(() => cancelled.TrySetException(new OperationCanceledException(cancellationToken)));
-        await _suspensionBarrier.SuspendedUntil(timeoutId, cancelled.Task, timeoutId, timeoutAt);
+        await _suspensionBarrier.SuspendedUntil(_subflowExecutions.Current, cancelled.Task, timeoutId, timeoutAt);
     }
     
     private async Task<T> Parallel<T>(Func<Task<T>> subTask, bool flush = true)
     {
         var subflowId = Scope.GetNextId();
         _suspensionBarrier.Enter();
+        // Parallel is async, so the new subflow is current only within it and its caller's is back once it returns
+        var subflow = _subflowExecutions.Started();
         try
         {
             return await Capture(subflowId, async () =>
             {
-                await _suspensionBarrier.SuspendIfNeeded(subflowId);
+                await _suspensionBarrier.SuspendIfNeeded(subflow);
                 return await subTask();
             }, flush);
         }
         finally
         {
+            _subflowExecutions.Completed(subflow);
             _suspensionBarrier.Leave();
         }
     }
@@ -115,7 +120,7 @@ public class Context
             var tasks = children.Select(child => Parallel(child, flush)).ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
-            return await _suspensionBarrier.SuspendedWhile(id, Task.WhenAll(tasks));
+            return await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAll(tasks));
         }, flush);
     }
 
@@ -148,7 +153,7 @@ public class Context
             
             if (!hasWinner)
             {
-                var first = await _suspensionBarrier.SuspendedWhile(winnerIndexId, Task.WhenAny(tasks));
+                var first = await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAny(tasks));
                 winnerIndex = Array.IndexOf(tasks, first);
 
                 // stored before the losers are cancelled, so a restart during the join cancels them again
@@ -158,7 +163,7 @@ public class Context
             await cancellation.CancelAsync();
             try
             {
-                await _suspensionBarrier.SuspendedWhile(id, Task.WhenAll(tasks));
+                await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAll(tasks));
             }
             catch
             {
