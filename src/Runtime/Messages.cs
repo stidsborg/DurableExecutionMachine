@@ -6,6 +6,7 @@ namespace DurableExecutionMachine.Runtime;
 internal class Messages
 {
     private readonly States _states;
+    private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     private readonly UtcNow _utcNow;
     private readonly SortedDictionary<int, object> _inbox = new();
@@ -20,9 +21,10 @@ internal class Messages
     private int _nextMessageId;
     private readonly Lock _lock = new();
     
-    public Messages(States states, TimeoutsManager timeoutsManager, UtcNow utcNow)
+    public Messages(States states, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, UtcNow utcNow)
     {
         _states = states;
+        _subflowExecutions = subflowExecutions;
         _timeoutsManager = timeoutsManager;
         _utcNow = utcNow;
         
@@ -75,8 +77,9 @@ internal class Messages
         if (!timeoutExists && timeoutAt is not null)
             _states.TryAddState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
         
+        var subflow = _subflowExecutions.Current;
         lock (_lock)
-            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId);
+            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow);
         
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
         TryToDeliver();
@@ -96,9 +99,9 @@ internal class Messages
         });
 
         if (timeoutAt is null)
-            return await _states.SuspensionBarrier.SuspendedWhile(messageId, tcs.Task);
+            return await _states.SuspensionBarrier.SuspendedWhile(subflow, tcs.Task);
 
-        if (!await _states.SuspensionBarrier.SuspendedUntil(messageId, tcs.Task, timeoutId, timeoutAt.Value))
+        if (!await _states.SuspensionBarrier.SuspendedUntil(subflow, tcs.Task, timeoutId, timeoutAt.Value))
             return await tcs.Task;
 
         lock (_lock)
@@ -135,6 +138,8 @@ internal class Messages
                 _timeoutsManager.CancelTimeout(subscription.TimeoutId);
                 _subscriptions.Remove(subscription.MessageId);
                 _inbox.Remove(number);
+                // ready before the wait completes, so the subflow is never seen waiting with its message delivered
+                subscription.Subflow.MarkReady();
                 subscription.CompletionSource.SetResult(message);
                 break;
             }
@@ -194,6 +199,8 @@ internal class Messages
         Func<object, bool> Filter,
         TaskCompletionSource<object?> CompletionSource,
         ExecutionScopeId MessageId,
-        ExecutionScopeId TimeoutId
+        ExecutionScopeId TimeoutId,
+        // the subscribing subflow: a message is delivered by the sender, in whose code the current subflow is another one
+        SubflowExecution Subflow
     );
 }
