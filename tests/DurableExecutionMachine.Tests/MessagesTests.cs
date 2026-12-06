@@ -265,16 +265,16 @@ public class MessagesTests
         var timeoutsManager = new TimeoutsManager();
         var states = TestHost.NewStates(timeoutsManager);
         var suspensionBarrier = states.SuspensionBarrier;
-        var messages = new Messages(states, StartedSubflowExecutions(), timeoutsManager, Now);
+        var messages = new Messages(states, StartedSubflowExecutions(suspensionBarrier), timeoutsManager, Now);
         messages.Initialize();
         return (timeoutsManager, suspensionBarrier, states, messages);
     }
 
     // Subscribe needs a current subflow, which a state machine starts for the flow.
     // set here, outside an async method, so it stays current in the calling test
-    private static SubflowExecutions StartedSubflowExecutions()
+    private static SubflowExecutions StartedSubflowExecutions(SuspensionBarrier suspensionBarrier)
     {
-        var subflowExecutions = new SubflowExecutions(new SyncFlag(), new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(new SyncFlag(), new SyncBarrier(), suspensionBarrier);
         subflowExecutions.Started();
         return subflowExecutions;
     }

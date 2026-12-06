@@ -6,16 +6,23 @@ namespace DurableExecutionMachine.Runtime;
 // a subflow at a wait is Waiting until its wait is over, then Ready until it runs again (Executing).
 // a Ready subflow is stopped only while a suspension holds it, otherwise it is about to run.
 // a suspension is complete when none are running
-internal class SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
+internal class SuspensionBarrier
 {
     private readonly Lock _lock = new();
+    private readonly TimeoutsManager timeoutsManager;
+
+    public SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
+    {
+        this.timeoutsManager = timeoutsManager;
+        SubflowExecutions = new(new SyncFlag(), syncBarrier, this);
+    }
 
     // non-null while a suspension is requested, and completed when it is released
     private TaskCompletionSource? _released;
     private TaskCompletionSource? _allSuspended;
 
     // the subflows that have entered and not yet left, whether running or suspended
-    public SubflowExecutions SubflowExecutions { get; } = new(new SyncFlag(), syncBarrier);
+    public SubflowExecutions SubflowExecutions { get; }
 
     public int Total => SubflowExecutions.Total;
 
@@ -79,11 +86,17 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier sy
         }
     }
 
-    // the subflow is at a wait. a subflow is at one wait at a time
+    // the subflow is at a wait. a subflow is at one wait at a time.
+    // MarkWaiting completes a suspension if none are running anymore (it takes the lock again, which is fine as the lock is reentrant)
     private void LeaveWhileLocked(SubflowExecution subflow)
+        => subflow.MarkWaiting();
+
+    // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting).
+    // stopping only lowers Running, so checking after the status change cannot miss the moment none are running
+    public void CompleteIfAllSuspended()
     {
-        subflow.MarkWaiting();
-        CompleteIfAllSuspendedWhileLocked();
+        lock (_lock)
+            CompleteIfAllSuspendedWhileLocked();
     }
 
     // Running takes the lock again, which is fine as the lock is reentrant
@@ -97,14 +110,21 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier sy
         }
     }
 
+    // returns with the subflow Executing: either no suspension was requested, or it was held and then released
     public async Task SuspendIfNeeded(SubflowExecution subflow)
     {
         lock (_lock)
+        {
             if (_released == null)
+            {
+                // decided not held, and running, in one step: a suspension requested from now on counts this subflow as running
+                subflow.MarkExecuting();
                 return;
+            }
 
-        lock (_lock)
             LeaveWhileLocked(subflow);
+        }
+
         await EnterWhenReleased(subflow);
     }
 
