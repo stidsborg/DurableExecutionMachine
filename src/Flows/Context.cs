@@ -46,8 +46,8 @@ public class Context
                     _states.SetState(id, result, result.GetType(), removeDescendants: true);
 
                 if (flush)
-                    await _states.Flush();
-                
+                    await _subflowExecutions.Current.WaitForSync();
+                 
                 return result;
             }
             catch (FatalWorkflowException e)

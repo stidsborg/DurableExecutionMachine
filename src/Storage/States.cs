@@ -8,12 +8,12 @@ using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Storage;
 
-internal class States(SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
+internal class States(SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
 {
     private readonly Dictionary<ExecutionScopeId, Lazy<byte[]>> _states = new();
     private static readonly Lazy<byte[]> Null = new(Array.Empty<byte>());
     private readonly Lock _lock = new();
-    private readonly SyncBarrier _syncBarrier = new();
+    private readonly SyncBarrier _syncBarrier = syncBarrier;
     
     internal SuspensionBarrier SuspensionBarrier { get; } = suspensionBarrier;
     internal TimeoutsManager TimeoutsManager { get; } = timeoutsManager;
@@ -184,13 +184,13 @@ internal class States(SuspensionBarrier suspensionBarrier, TimeoutsManager timeo
         return exists;
     }
 
-    public static States Deserialize(byte[] bytes, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
+    public static States Deserialize(byte[] bytes, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
     {
         var segments = ByteArrayMarshaller.Deserialize(bytes);
         if (segments.Count % 2 != 0)
             throw new InvalidOperationException("Serialized states must contain an even number of segments");
 
-        var states = new States(suspensionBarrier, timeoutsManager);
+        var states = new States(suspensionBarrier, timeoutsManager, syncBarrier);
         for (var i = 0; i < segments.Count; i += 2)
         {
             var id = new ExecutionScopeId(segments[i]!.Value.ToStringFromUtf8Bytes());
@@ -204,7 +204,8 @@ internal class States(SuspensionBarrier suspensionBarrier, TimeoutsManager timeo
     public static Dictionary<ExecutionScopeId, object?> DeserializeToDictionary(byte[] bytes)
     {
         using var timeoutsManager = new TimeoutsManager();
-        var states = Deserialize(bytes, new SuspensionBarrier(timeoutsManager), timeoutsManager);
+        var syncBarrier = new SyncBarrier();
+        var states = Deserialize(bytes, new SuspensionBarrier(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
         return states._states.ToDictionary(kv => kv.Key, kv => DeserializeState(kv.Value.Value));
     }
 
@@ -219,9 +220,6 @@ internal class States(SuspensionBarrier suspensionBarrier, TimeoutsManager timeo
     public Task FlushRequested() => _syncBarrier.SyncRequested();
 
     public bool IsFlushRequested => _syncBarrier.IsSyncRequested;
-
-    // requests a flush and completes when the host has persisted the next one it starts, which contains every state written before this call
-    public Task Flush() => _syncBarrier.Sync();
 
     // the host starts a flush by taking the snapshot to persist. it covers every flush requested so far.
     // serialized before the flush counts as started, so a value that fails to serialize leaves the requests in place

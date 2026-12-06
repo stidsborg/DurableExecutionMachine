@@ -12,8 +12,9 @@ public class WhenAnyTests
     [TestMethod]
     public async Task WhenAny_ReturnsFirstToFinish_AndCancelsTheOthersToken()
     {
-        var suspensionBarrier = new SuspensionBarrier(new TimeoutsManager());
-        var ctx = CreateContext(NewStates(), suspensionBarrier);
+        var states = NewStates();
+        var suspensionBarrier = states.SuspensionBarrier;
+        var ctx = CreateContext(states);
         var loserToken = CancellationToken.None;
 
         var winner = await ctx.WhenAny([
@@ -30,8 +31,9 @@ public class WhenAnyTests
     public async Task WhenAny_CancelsLosingDelay_AndRemovesItsTimeout()
     {
         var timeoutsManager = new TimeoutsManager();
-        var suspensionBarrier = new SuspensionBarrier(timeoutsManager);
-        var ctx = CreateContext(NewStates(), suspensionBarrier);
+        var states = NewStates(timeoutsManager);
+        var suspensionBarrier = states.SuspensionBarrier;
+        var ctx = CreateContext(states);
         var loserCancelled = false;
 
         var winner = await ctx.WhenAny([
@@ -57,7 +59,7 @@ public class WhenAnyTests
         var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
         var messages = new Messages(states, subflowExecutions, states.TimeoutsManager, () => DateTime.UtcNow);
         messages.Initialize();
-        var ctx = CreateContext(states, states.SuspensionBarrier, messages, subflowExecutions);
+        var ctx = CreateContext(states, messages);
 
         var winner = await ctx.WhenAny([
             async ct => await ctx.Message<string>(ct),
@@ -74,7 +76,7 @@ public class WhenAnyTests
     public async Task WhenAny_CancelsNestedWhenAny_InLosingBranch()
     {
         var timeoutsManager = new TimeoutsManager();
-        var ctx = CreateContext(NewStates(), new SuspensionBarrier(timeoutsManager));
+        var ctx = CreateContext(NewStates(timeoutsManager));
         var innerToken = CancellationToken.None;
 
         var winner = await ctx.WhenAny([
@@ -93,7 +95,7 @@ public class WhenAnyTests
     [TestMethod]
     public async Task WhenAny_NestedWinner_DoesNotCancelOuterSiblings()
     {
-        var ctx = CreateContext(NewStates(), new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(NewStates());
         var siblingGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var siblingToken = CancellationToken.None;
 
@@ -118,7 +120,7 @@ public class WhenAnyTests
     [TestMethod]
     public async Task WhenAny_DoesNotReturn_WhileALoserWaitsWithoutItsToken()
     {
-        var ctx = CreateContext(NewStates(), new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(NewStates());
 
         var whenAny = ctx.WhenAny([
             async _ => { await ctx.Delay(TimeSpan.FromHours(1)); return 1; },
@@ -132,7 +134,7 @@ public class WhenAnyTests
     [TestMethod]
     public async Task WhenAny_ThrowsWinnersException_WhenFirstToFinishFails()
     {
-        var ctx = CreateContext(NewStates(), new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(NewStates());
         var loserToken = CancellationToken.None;
 
         await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(() => ctx.WhenAny<int>([
@@ -147,14 +149,14 @@ public class WhenAnyTests
     public async Task WhenAny_ReturnsStoredResult_OnReplay_WithoutRunningChildren()
     {
         var firstStates = NewStates();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstRun = CreateContext(firstStates);
         var firstResult = await firstRun.WhenAny([
             async ct => { await Task.Delay(Timeout.Infinite, ct); return "loser"; },
             _ => Task.FromResult("winner")
         ]);
         Assert.AreEqual("winner", firstResult);
 
-        var replay = CreateContext(Restart(firstStates), new SuspensionBarrier(new TimeoutsManager()));
+        var replay = CreateContext(Restart(firstStates));
         var childRan = false;
         var replayResult = await replay.WhenAny([
             _ => { childRan = true; return Task.FromResult("first"); },
@@ -169,7 +171,7 @@ public class WhenAnyTests
     public async Task WhenAny_ReturnsStoredWinner_AndStartsLosersCancelled_OnReplay_WhenRestartedDuringJoin()
     {
         var firstStates = NewStates();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstRun = CreateContext(firstStates);
         var loserIgnoresCancellation = new TaskCompletionSource<string>();
         _ = firstRun.WhenAny([
             _ => loserIgnoresCancellation.Task,
@@ -177,7 +179,7 @@ public class WhenAnyTests
         ]);
         await Task.Delay(50);
 
-        var replay = CreateContext(Restart(firstStates), new SuspensionBarrier(new TimeoutsManager()));
+        var replay = CreateContext(Restart(firstStates));
         var loserStartedCancelled = false;
         var winnerRan = false;
         var replayResult = await replay.WhenAny([
@@ -194,7 +196,7 @@ public class WhenAnyTests
     public async Task WhenAny_ThrowsStoredWinnersException_AndStartsLosersCancelled_OnReplay_WhenRestartedDuringJoin()
     {
         var firstStates = NewStates();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstRun = CreateContext(firstStates);
         var loserIgnoresCancellation = new TaskCompletionSource<int>();
         _ = firstRun.WhenAny<int>([
             _ => loserIgnoresCancellation.Task,
@@ -202,7 +204,7 @@ public class WhenAnyTests
         ]);
         await Task.Delay(50);
 
-        var replay = CreateContext(Restart(firstStates), new SuspensionBarrier(new TimeoutsManager()));
+        var replay = CreateContext(Restart(firstStates));
         var loserStartedCancelled = false;
         var winnerRan = false;
         var exception = await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(
@@ -221,7 +223,7 @@ public class WhenAnyTests
     public async Task WhenAny_RunsLosersUnfinishedCaptureAgain_OnReplay_WhenRestartedDuringJoin()
     {
         var firstStates = NewStates();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstRun = CreateContext(firstStates);
         var captureRuns = 0;
         var captureNeverFinishes = new TaskCompletionSource<int>();
         _ = firstRun.WhenAny([
@@ -231,7 +233,7 @@ public class WhenAnyTests
         await Task.Delay(50);
         Assert.AreEqual(1, captureRuns);
 
-        var replay = CreateContext(Restart(firstStates), new SuspensionBarrier(new TimeoutsManager()));
+        var replay = CreateContext(Restart(firstStates));
         var replayResult = await replay.WhenAny([
             _ => replay.Capture(() => { captureRuns++; return 1; }),
             _ => Task.FromResult(-1)
@@ -245,7 +247,7 @@ public class WhenAnyTests
     public async Task WhenAny_ThrowsArgumentException_WithoutStoringIt_WhenGivenNoChildren()
     {
         var states = NewStates();
-        var ctx = CreateContext(states, new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(states);
 
         await Assert.ThrowsExactlyAsync<ArgumentException>(() => ctx.WhenAny<int>([]));
 
@@ -256,7 +258,7 @@ public class WhenAnyTests
     public async Task WhenAny_CancelledCaptureInLosingBranch_ThrowsOperationCanceledException_AndStoresIt()
     {
         var states = NewStates();
-        var ctx = CreateContext(states, new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(states);
         Exception? caught = null;
         var storedFailures = -1;
 
@@ -279,7 +281,7 @@ public class WhenAnyTests
     public async Task WhenAny_NestedWhenAnyInLosingBranch_ThrowsOperationCanceledException_AndStoresIt()
     {
         var states = NewStates();
-        var ctx = CreateContext(states, new SuspensionBarrier(new TimeoutsManager()));
+        var ctx = CreateContext(states);
         Exception? caught = null;
         var storedFailures = -1;
 
@@ -316,21 +318,18 @@ public class WhenAnyTests
         Assert.IsFalse(stm.IsCompleted);
     }
 
-    private static States NewStates() => new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
+    private static States NewStates(TimeoutsManager? timeoutsManager = null) => TestHost.NewStates(timeoutsManager).AutoSynced();
 
     private static int StoredFailures(States states)
         => States.DeserializeToDictionary(states.GetBytes()).Values.OfType<FatalWorkflowException>().Count();
 
     private static States Restart(States states)
-        => States.Deserialize(states.GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
+        => TestHost.DeserializeStates(states.GetBytes()).AutoSynced();
 
-    private static Context CreateContext(
-        States states,
-        SuspensionBarrier suspensionBarrier,
-        Messages? messages = null,
-        SubflowExecutions? subflowExecutions = null)
+    private static Context CreateContext(States states, Messages? messages = null)
     {
-        subflowExecutions ??= suspensionBarrier.SubflowExecutions;
+        var suspensionBarrier = states.SuspensionBarrier;
+        var subflowExecutions = suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();

@@ -12,9 +12,9 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_ReturnsResultsInArgumentOrder_WhenChildrenCompleteOutOfOrder()
     {
-        var states = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var suspensionBarrier = new SuspensionBarrier(new TimeoutsManager());
-        var ctx = CreateContext(states, suspensionBarrier);
+        var states = TestHost.NewStates().AutoSynced();
+        var suspensionBarrier = states.SuspensionBarrier;
+        var ctx = CreateContext(states);
         var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var whenAll = ctx.WhenAll([
@@ -31,8 +31,8 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_ReturnsStoredResults_OnReplay_WithoutRunningChildren()
     {
-        var firstStates = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstStates = TestHost.NewStates().AutoSynced();
+        var firstRun = CreateContext(firstStates);
         var sideEffects = 0;
         var firstResult = await firstRun.WhenAll([
             () => firstRun.Capture(() => ++sideEffects),
@@ -43,8 +43,8 @@ public class WhenAllTests
         CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, firstResult);
         Assert.AreEqual(3, sideEffects);
 
-        var replayStates = States.Deserialize(firstStates.GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var replay = CreateContext(replayStates, new SuspensionBarrier(new TimeoutsManager()));
+        var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
+        var replay = CreateContext(replayStates);
         var childRan = false;
         var replayResult = await replay.WhenAll([
             () => { childRan = true; return Task.FromResult(-1); },
@@ -60,8 +60,8 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_ReplaysOnlyUnfinishedChildren_WhenRestartedDuringJoin()
     {
-        var firstStates = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var firstRun = CreateContext(firstStates, new SuspensionBarrier(new TimeoutsManager()));
+        var firstStates = TestHost.NewStates().AutoSynced();
+        var firstRun = CreateContext(firstStates);
         var sideEffects = 0;
         var neverCompletes = new TaskCompletionSource<int>();
         _ = firstRun.WhenAll([
@@ -72,8 +72,8 @@ public class WhenAllTests
         Assert.AreEqual(1, sideEffects);
         var snapshot = firstStates.GetBytes();
 
-        var replayStates = States.Deserialize(snapshot, new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var replay = CreateContext(replayStates, new SuspensionBarrier(new TimeoutsManager()));
+        var replayStates = TestHost.DeserializeStates(snapshot).AutoSynced();
+        var replay = CreateContext(replayStates);
         var replayResult = await replay.WhenAll([
             () => replay.Capture(() => ++sideEffects),
             () => Task.FromResult(2)
@@ -86,9 +86,9 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_JoinsRemainingChildren_BeforeThrowingFailedChildsException()
     {
-        var firstStates = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var firstSuspensionBarrier = new SuspensionBarrier(new TimeoutsManager());
-        var firstRun = CreateContext(firstStates, firstSuspensionBarrier);
+        var firstStates = TestHost.NewStates().AutoSynced();
+        var firstSuspensionBarrier = firstStates.SuspensionBarrier;
+        var firstRun = CreateContext(firstStates);
         var siblingGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var whenAll = firstRun.WhenAll<int>([
             () => throw new InvalidOperationException("boom"),
@@ -102,8 +102,8 @@ public class WhenAllTests
         await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(() => whenAll);
         Assert.AreEqual(1, firstSuspensionBarrier.Running, "only the root subflow is running");
 
-        var replayStates = States.Deserialize(firstStates.GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
-        var replay = CreateContext(replayStates, new SuspensionBarrier(new TimeoutsManager()));
+        var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
+        var replay = CreateContext(replayStates);
         var childRan = false;
         var exception = await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(
             () => replay.WhenAll([
@@ -119,8 +119,8 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_WaitsForASyncAfterTheChildrenAndAnotherAtTheEnd_WhenFlushIsTrue()
     {
-        var states = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
-        var ctx = CreateContext(states, new SuspensionBarrier(new TimeoutsManager()));
+        var states = TestHost.NewStates();
+        var ctx = CreateContext(states);
 
         var whenAll = ctx.WhenAll([() => Task.FromResult(1), () => Task.FromResult(2)]);
 
@@ -139,8 +139,8 @@ public class WhenAllTests
     [TestMethod]
     public async Task WhenAll_NeverRequestsASync_WhenFlushIsFalse()
     {
-        var states = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
-        var ctx = CreateContext(states, new SuspensionBarrier(new TimeoutsManager()));
+        var states = TestHost.NewStates();
+        var ctx = CreateContext(states);
 
         var results = await ctx.WhenAll([() => Task.FromResult(1), () => Task.FromResult(2)], flush: false);
 
@@ -171,8 +171,9 @@ public class WhenAllTests
         Assert.IsFalse(stm.IsCompleted);
     }
 
-    private static Context CreateContext(States states, SuspensionBarrier suspensionBarrier)
+    private static Context CreateContext(States states)
     {
+        var suspensionBarrier = states.SuspensionBarrier;
         var subflowExecutions = suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages: null!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();

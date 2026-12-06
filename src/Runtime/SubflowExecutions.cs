@@ -6,19 +6,23 @@ public class SubflowExecutions
 {
     private readonly Dictionary<Guid, SubflowExecution> _executions = new();
     private readonly Lock _lock = new();
-    // the next sync, shared by all the subflows of the state machine
-    private readonly SyncSlot _syncSlot = new();
+    // shared by all the subflows of the state machine
+    private readonly SyncBarrier _syncBarrier;
     // shared by all the subflows of the state machine
     private readonly SyncFlag _suspensionFlag;
 
-    public SubflowExecutions(SyncFlag suspensionFlag) => _suspensionFlag = suspensionFlag;
+    internal SubflowExecutions(SyncFlag suspensionFlag, SyncBarrier syncBarrier)
+    {
+        _suspensionFlag = suspensionFlag;
+        _syncBarrier = syncBarrier;
+    }
     
     private readonly AsyncLocal<SubflowExecution?> _current = new();
     public SubflowExecution Current => _current.Value ?? throw new InvalidOperationException("No subflow is executing");
 
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(_syncSlot, _suspensionFlag);
+        var execution = new SubflowExecution(_syncBarrier, _suspensionFlag);
         lock (_lock)
             _executions.Add(execution.Id, execution);
 

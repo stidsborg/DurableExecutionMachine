@@ -5,13 +5,13 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecution
 {
     private SubflowExecutionStatus _currentStatus;
-    private readonly SyncSlot _syncSlot;
+    private readonly SyncBarrier _syncBarrier;
     private readonly SyncFlag _suspensionFlag;
     private readonly Lock _lock = new();
 
-    internal SubflowExecution(SyncSlot syncSlot, SyncFlag suspensionFlag)
+    internal SubflowExecution(SyncBarrier syncBarrier, SyncFlag suspensionFlag)
     {
-        _syncSlot = syncSlot;
+        _syncBarrier = syncBarrier;
         _suspensionFlag = suspensionFlag;
     }
 
@@ -76,6 +76,8 @@ public class SubflowExecution
         return Task.CompletedTask;
     }
     
+    // requests a sync and waits until the host has persisted one that contains every state written before this call.
+    // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes
     public async Task WaitForSync()
     {
         lock (_lock)
@@ -83,14 +85,7 @@ public class SubflowExecution
             _currentStatus = Syncing;
         }
 
-        await _syncSlot.Wait();
-        
-        lock (_lock)
-        {
-            _currentStatus = Ready;
-        }
-
-        await _suspensionFlag.WaitForLowered();
+        await _syncBarrier.Sync();
         
         lock (_lock)
         {

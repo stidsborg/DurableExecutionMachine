@@ -9,7 +9,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedUntil_FiredTimeout_IsPartOfMinimumTimeout_UntilTheSubflowRunsAgain()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
         var timeout = DateTime.UtcNow;
 
@@ -30,7 +30,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedUntil_ReturnsFalse_AndRemovesTheTimeout_WhenTheTaskCompletesFirst()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
         var completed = new TaskCompletionSource();
 
@@ -46,7 +46,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedWhile_CompletedTask_KeepsTheCallerRunning()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
         var allSuspended = barrier.WaitForAllSuspended();
 
@@ -61,7 +61,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedWhile_CompletedTask_IsHeldByARequestedSuspension()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
 
         barrier.RequestSuspension();
@@ -79,7 +79,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedUntil_CompletedTask_ReturnsFalse_WithoutRegisteringTheTimeout()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
         var allSuspended = barrier.WaitForAllSuspended();
 
@@ -94,7 +94,7 @@ public class SuspensionBarrierTests
     public async Task SuspendedSubflow_CountsInTotal_ButNotInRunning()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var first = barrier.Enter();
         var second = barrier.Enter();
 
@@ -118,7 +118,7 @@ public class SuspensionBarrierTests
     public async Task Release_HandsReadySubflowOver_EvenIfASuspensionIsRequestedRightAfter()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var barrier = new SuspensionBarrier(timeoutsManager);
+        var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
         var subflow = barrier.Enter();
 
         barrier.RequestSuspension();
