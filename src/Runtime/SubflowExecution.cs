@@ -81,6 +81,12 @@ public class SubflowExecution
         return Task.CompletedTask;
     }
     
+    // see SuspensionBarrier.SuspendIfNeeded
+    internal Task SuspendIfNeeded() => _suspensionBarrier.SuspendIfNeeded(this);
+
+    // see SuspensionBarrier.SuspendedWhile
+    internal Task<T> SuspendedWhile<T>(Task<T> task) => _suspensionBarrier.SuspendedWhile(this, task);
+
     internal async Task SuspendUntil(Task task)
     {
         MarkWaiting();

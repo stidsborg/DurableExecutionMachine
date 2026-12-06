@@ -34,9 +34,8 @@ public class StatesTests
     public async Task DeserializeToDictionary_ReturnsCapturedValues()
     {
         var states = TestHost.NewStates().AutoSynced();
-        var suspensionBarrier = states.SuspensionBarrier;
-        var subflowExecutions = suspensionBarrier.SubflowExecutions;
-        var ctx = new Context(new ExecutionScope(), states, messages: null!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
+        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var ctx = new Context(new ExecutionScope(), states, messages: null!, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
 

@@ -328,9 +328,8 @@ public class WhenAnyTests
 
     private static Context CreateContext(States states, Messages? messages = null)
     {
-        var suspensionBarrier = states.SuspensionBarrier;
-        var subflowExecutions = suspensionBarrier.SubflowExecutions;
-        var ctx = new Context(new ExecutionScope(), states, messages!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
+        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var ctx = new Context(new ExecutionScope(), states, messages!, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
         return ctx;

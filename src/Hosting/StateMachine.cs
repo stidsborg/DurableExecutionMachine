@@ -30,14 +30,14 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
         _subflowExecutions = suspensionBarrier.SubflowExecutions;
-        Context = CreateContext(states, suspensionBarrier, _subflowExecutions, timeoutsManager, utcNow);
+        Context = CreateContext(states, _subflowExecutions, timeoutsManager, utcNow);
     }
 
-    private static Context CreateContext(States states, SuspensionBarrier suspensionBarrier, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, UtcNow utcNow)
+    private static Context CreateContext(States states, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, UtcNow utcNow)
     {
         var messages = new Messages(states, subflowExecutions, timeoutsManager, utcNow);
         messages.Initialize();
-        return new Context(new ExecutionScope(), states, messages, suspensionBarrier, subflowExecutions, utcNow);
+        return new Context(new ExecutionScope(), states, messages, subflowExecutions, utcNow);
     }
     
     //can this work with multiple threads?
@@ -166,7 +166,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     private async Task<TResult> RunFlow(TFlow flow, TParam param)
     {
-        var subflow = _suspensionBarrier.Enter();
+        var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
         try
         {
@@ -174,7 +174,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         }
         finally
         {
-            _suspensionBarrier.Leave(subflow);
+            _subflowExecutions.Completed(subflow);
         }
     }
 }

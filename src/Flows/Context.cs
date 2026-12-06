@@ -7,19 +7,17 @@ public class Context
 {
     private readonly States _states;
     private readonly Messages _messages;
-    private readonly SuspensionBarrier _suspensionBarrier;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly UtcNow _utcNow;
     
     internal ExecutionScope Scope { get; }
     internal Messages Messages => _messages;
     
-    internal Context(ExecutionScope scope, States states, Messages messages, SuspensionBarrier suspensionBarrier, SubflowExecutions subflowExecutions, UtcNow utcNow)
+    internal Context(ExecutionScope scope, States states, Messages messages, SubflowExecutions subflowExecutions, UtcNow utcNow)
     {
         _states = states;
         Scope = scope;
         _messages = messages;
-        _suspensionBarrier = suspensionBarrier;
         _subflowExecutions = subflowExecutions;
         _utcNow = utcNow;
     }
@@ -99,40 +97,49 @@ public class Context
         }
     }
     
-    private async Task<T> Parallel<T>(Func<Task<T>> subTask, bool flush = true)
+    // runs subTask as a subflow of its own, with its result captured: the barrier counts it from here until it completes.
+    // it runs concurrently only because the caller starts several before awaiting them.
+    // async, so the new subflow is current only within it and its caller's is back once it returns
+    private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush)
     {
-        var subflowId = Scope.GetNextId();
-        // Parallel is async, so the new subflow is current only within it and its caller's is back once it returns
-        var subflow = _suspensionBarrier.Enter();
+        var subflow = _subflowExecutions.Started();
         try
         {
-            return await Capture(subflowId, async () =>
+            return await Capture(async () =>
             {
-                await _suspensionBarrier.SuspendIfNeeded(subflow);
+                await subflow.SuspendIfNeeded();
                 return await subTask();
             }, flush);
         }
         finally
         {
-            _suspensionBarrier.Leave(subflow);
+            _subflowExecutions.Completed(subflow);
         }
     }
 
-    public Task<T[]> WhenAll<T>(IEnumerable<Func<Task<T>>> children, bool flush = true)
+    // children get positional ids, so they must come in the same order on every run. a list rather than any enumerable, so a set or
+    // lazy query can't be passed straight in and the caller has to fix the order when it materialises one
+    public Task<T[]> WhenAll<T>(IReadOnlyList<Func<Task<T>>> children, bool flush = true)
     {
-        var id = Scope.GetNextId();
-        return Capture(id, async () =>
+        var parentId = Scope.GetNextId();
+        return Capture(parentId, async () =>
         {
-            var tasks = children.Select(child => Parallel(child, flush)).ToArray();
+            var tasks = children
+                .Select(child => RunSubflow(child, flush))
+                .ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
-            return await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAll(tasks));
+            return await _subflowExecutions.Current.SuspendedWhile(Task.WhenAll(tasks));
         }, flush);
     }
 
     // the first child to finish wins, whether it succeeds or fails. the others are cancelled and still joined, so a child must pass
-    // its token to its waits or the join blocks until they complete. cancellationToken is the token of an outer WhenAny, if any
-    public Task<T> WhenAny<T>(IEnumerable<Func<CancellationToken, Task<T>>> children, bool flush = true, CancellationToken cancellationToken = default)
+    // its token to its waits or the join blocks until they complete. cancellationToken is the token of an outer WhenAny, if any.
+    // as in WhenAll, children must come in the same order on every run
+    public Task<T> WhenAny<T>(
+        IReadOnlyList<Func<CancellationToken, Task<T>>> children, 
+        bool flush = true, 
+        CancellationToken cancellationToken = default)
     {
         var childArray = children.ToArray();
 
@@ -154,12 +161,12 @@ public class Context
                 await cancellation.CancelAsync();
 
             var tasks = childArray
-                .Select(child => Parallel(() => child(cancellation.Token), flush))
+                .Select(child => RunSubflow(() => child(cancellation.Token), flush))
                 .ToArray();
             
             if (!hasWinner)
             {
-                var first = await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAny(tasks));
+                var first = await _subflowExecutions.Current.SuspendedWhile(Task.WhenAny(tasks));
                 winnerIndex = Array.IndexOf(tasks, first);
 
                 // stored before the losers are cancelled, so a restart during the join cancels them again
@@ -169,7 +176,7 @@ public class Context
             await cancellation.CancelAsync();
             try
             {
-                await _suspensionBarrier.SuspendedWhile(_subflowExecutions.Current, Task.WhenAll(tasks));
+                await _subflowExecutions.Current.SuspendedWhile(Task.WhenAll(tasks));
             }
             catch
             {

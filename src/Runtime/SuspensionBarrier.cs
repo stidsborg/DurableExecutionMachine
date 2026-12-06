@@ -42,13 +42,6 @@ internal class SuspensionBarrier
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
     public bool AllSuspended => Running == 0;
 
-    // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
-    public SubflowExecution Enter()
-    {
-        lock (_lock)
-            return SubflowExecutions.Started();
-    }
-
     public async Task EnterWhenReleased(SubflowExecution subflow, ExecutionScopeId? timeoutId = null)
     {
         Task released;
@@ -74,16 +67,6 @@ internal class SuspensionBarrier
         await released;
         if (timeoutId != null)
             timeoutsManager.CancelTimeout(timeoutId);
-    }
-
-    // the subflow has completed
-    public void Leave(SubflowExecution subflow)
-    {
-        lock (_lock)
-        {
-            SubflowExecutions.Completed(subflow);
-            CompleteIfAllSuspendedWhileLocked();
-        }
     }
 
     // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting).
