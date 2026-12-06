@@ -13,12 +13,12 @@ public class MessagesTests
     public async Task Deliver_IgnoresDuplicateIdempotencyKey_AfterRestart()
     {
         var firstStates = TestHost.NewStates();
-        var firstRun = new Messages(firstStates, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var firstRun = new Messages(firstStates, StartedSubflowExecutions(firstStates.SuspensionBarrier), new TimeoutsManager(), Now);
         firstRun.Initialize();
         _ = firstRun.Deliver("hello", idempotencyKey: "key");
 
         var restartedStates = TestHost.DeserializeStates(firstStates.GetBytes());
-        var restarted = new Messages(restartedStates, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var restarted = new Messages(restartedStates, StartedSubflowExecutions(restartedStates.SuspensionBarrier), new TimeoutsManager(), Now);
         restarted.Initialize();
         var duplicate = restarted.Deliver("hello", idempotencyKey: "key");
 
@@ -38,7 +38,7 @@ public class MessagesTests
     public async Task Deliver_DuplicateIdempotencyKey_CompletesOnlyAfterNextFlush()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
         messages.Initialize();
         var original = messages.Deliver("hello", idempotencyKey: "key");
         var duplicate = messages.Deliver("hello", idempotencyKey: "key");
@@ -57,7 +57,7 @@ public class MessagesTests
     {
         var createdAt = new DateTime(2026, 10, 18, 12, 0, 0, DateTimeKind.Utc);
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), utcNow: () => createdAt);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), utcNow: () => createdAt);
         messages.Initialize();
         _ = messages.Deliver("hello", idempotencyKey: "key");
 
@@ -71,7 +71,7 @@ public class MessagesTests
     public async Task Deliver_SkipsMessage_WhenFilterThrows()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
         messages.Initialize();
         var messageId = new ExecutionScopeId("0");
         var subscription = messages.Subscribe(
@@ -97,7 +97,7 @@ public class MessagesTests
     public void Deliver_StoresMessage_WithoutFlushing()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
         messages.Initialize();
 
         var flushed = messages.Deliver("hello", idempotencyKey: null);
@@ -117,7 +117,7 @@ public class MessagesTests
     public void Deliver_IgnoresDuplicateIdempotencyKey()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
         messages.Initialize();
 
         _ = messages.Deliver("hello", idempotencyKey: "key");
@@ -135,7 +135,7 @@ public class MessagesTests
     {
         var states = TestHost.NewStates();
         var suspensionBarrier = states.SuspensionBarrier;
-        var messages = new Messages(states, StartedSubflowExecutions(), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
         messages.Initialize();
 
         suspensionBarrier.RequestSuspension();
