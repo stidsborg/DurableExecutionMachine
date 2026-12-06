@@ -2,7 +2,7 @@ using static DurableExecutionMachine.Runtime.SubflowExecutionStatus;
 
 namespace DurableExecutionMachine.Runtime;
 
-// counts the subflows (Total) and tracks the ones at a wait (Running is Total minus the stopped ones).
+// counts the subflows (Total) and the stopped ones (Running is Total minus those), both as their SubflowExecutions say.
 // a subflow at a wait is Waiting until its wait is over, then Ready until it runs again (Executing).
 // a Ready subflow is stopped only while a suspension holds it, otherwise it is about to run.
 // a suspension is complete when none are running
@@ -14,19 +14,10 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private TaskCompletionSource? _released;
     private TaskCompletionSource? _allSuspended;
 
-    // subflows that have entered and not yet left, whether running or suspended
-    private int _total;
-    // the subflows at a wait, Waiting or Ready
-    private readonly HashSet<SubflowExecution> _waiting = [];
+    // the subflows that have entered and not yet left, whether running or suspended
+    public SubflowExecutions SubflowExecutions { get; } = new(new SyncFlag());
 
-    public int Total
-    {
-        get
-        {
-            lock (_lock)
-                return _total;
-        }
-    }
+    public int Total => SubflowExecutions.Total;
 
     // subflows that are not stopped. never more than Total
     public int Running
@@ -34,18 +25,21 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
         get
         {
             lock (_lock)
-                return _total - _waiting.Count(subflow => subflow.CurrentStatus == Waiting || _released != null);
+            {
+                var held = _released != null;
+                return SubflowExecutions.Count(status => status != Waiting && !(status == Ready && held));
+            }
         }
     }
 
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
     public bool AllSuspended => Running == 0;
 
-    // the caller is already running, so a suspension cannot complete before the new subflow is counted
-    public void Enter()
+    // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
+    public SubflowExecution Enter()
     {
         lock (_lock)
-            _total++;
+            return SubflowExecutions.Started();
     }
 
     public async Task EnterWhenReleased(SubflowExecution subflow, ExecutionScopeId? timeoutId = null)
@@ -58,7 +52,6 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             subflow.MarkReady();
             if (_released == null || subflow.CurrentStatus == Executing)
             {
-                _waiting.Remove(subflow);
                 subflow.MarkExecuting();
                 // removed together with counting the subflow as running, so a fired timeout counts until then
                 if (timeoutId != null)
@@ -77,11 +70,11 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     }
 
     // the subflow has completed
-    public void Leave()
+    public void Leave(SubflowExecution subflow)
     {
         lock (_lock)
         {
-            _total--;
+            SubflowExecutions.Completed(subflow);
             CompleteIfAllSuspendedWhileLocked();
         }
     }
@@ -90,7 +83,6 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private void LeaveWhileLocked(SubflowExecution subflow)
     {
         subflow.MarkWaiting();
-        _waiting.Add(subflow);
         CompleteIfAllSuspendedWhileLocked();
     }
 
@@ -224,11 +216,8 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
             released = _released;
             _released = null;
 
-            foreach (var subflow in _waiting.Where(subflow => subflow.CurrentStatus == Ready).ToList())
-            {
-                _waiting.Remove(subflow);
+            foreach (var subflow in SubflowExecutions.WithStatus(Ready))
                 subflow.MarkExecuting();
-            }
         }
 
         released.SetResult();

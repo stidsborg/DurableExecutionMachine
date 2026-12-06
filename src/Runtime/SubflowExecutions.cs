@@ -33,6 +33,30 @@ public class SubflowExecutions
                 throw new InvalidOperationException($"Subflow '{execution.Id}' is not in scope");
     }
     
+    // the subflows in scope
+    public int Total
+    {
+        get
+        {
+            lock (_lock)
+                return _executions.Count;
+        }
+    }
+
+    // the subflows in scope whose status matches. each status is read once, so a subflow is counted at most once even if it changes meanwhile
+    public int Count(Func<SubflowExecutionStatus, bool> predicate)
+    {
+        lock (_lock)
+            return _executions.Values.Count(execution => predicate(execution.CurrentStatus));
+    }
+
+    // the subflows in scope with the status
+    public IReadOnlyList<SubflowExecution> WithStatus(SubflowExecutionStatus status)
+    {
+        lock (_lock)
+            return _executions.Values.Where(execution => execution.CurrentStatus == status).ToList();
+    }
+
     public IReadOnlyDictionary<Guid, SubflowExecutionStatus> GetStatuses()
     {
         lock (_lock)

@@ -23,7 +23,7 @@ public class WhenAnyTests
 
         Assert.AreEqual("winner", winner);
         Assert.IsTrue(loserToken.IsCancellationRequested);
-        Assert.AreEqual(0, suspensionBarrier.Running);
+        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
     }
 
     [TestMethod]
@@ -47,18 +47,17 @@ public class WhenAnyTests
         Assert.AreEqual(2, winner);
         Assert.IsTrue(loserCancelled);
         Assert.IsNull(timeoutsManager.MinimumTimeout);
-        Assert.AreEqual(0, suspensionBarrier.Running);
+        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
     }
 
     [TestMethod]
     public async Task WhenAny_CancelsLosingMessage_SoALaterWaitReceivesTheMessage()
     {
         var states = NewStates();
-        var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(new SyncFlag());
-        var messages = new Messages(states, subflowExecutions, timeoutsManager, () => DateTime.UtcNow);
+        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var messages = new Messages(states, subflowExecutions, states.TimeoutsManager, () => DateTime.UtcNow);
         messages.Initialize();
-        var ctx = CreateContext(states, new SuspensionBarrier(timeoutsManager), messages, subflowExecutions);
+        var ctx = CreateContext(states, states.SuspensionBarrier, messages, subflowExecutions);
 
         var winner = await ctx.WhenAny([
             async ct => await ctx.Message<string>(ct),
@@ -331,7 +330,7 @@ public class WhenAnyTests
         Messages? messages = null,
         SubflowExecutions? subflowExecutions = null)
     {
-        subflowExecutions ??= new SubflowExecutions(new SyncFlag());
+        subflowExecutions ??= suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
