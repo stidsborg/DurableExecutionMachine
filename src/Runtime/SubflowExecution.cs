@@ -7,12 +7,14 @@ public class SubflowExecution
     private SubflowExecutionStatus _currentStatus;
     private readonly SyncBarrier _syncBarrier;
     private readonly SyncFlag _suspensionFlag;
+    private readonly SuspensionBarrier _suspensionBarrier;
     private readonly Lock _lock = new();
 
-    internal SubflowExecution(SyncBarrier syncBarrier, SyncFlag suspensionFlag)
+    internal SubflowExecution(SyncBarrier syncBarrier, SyncFlag suspensionFlag, SuspensionBarrier suspensionBarrier)
     {
         _syncBarrier = syncBarrier;
         _suspensionFlag = suspensionFlag;
+        _suspensionBarrier = suspensionBarrier;
     }
 
     public Guid Id { get; } = Guid.NewGuid();
@@ -26,11 +28,14 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is at a wait
+    // the subflow is at a wait. it no longer counts as running, which may complete a suspension.
+    // the barrier is told after the lock is released, so the lock order stays barrier, then subflow
     public void MarkWaiting()
     {
         lock (_lock)
             _currentStatus = Waiting;
+
+        _suspensionBarrier.CompleteIfAllSuspended();
     }
 
     // the subflow runs again after a wait
@@ -76,6 +81,20 @@ public class SubflowExecution
         return Task.CompletedTask;
     }
     
+    internal async Task SuspendUntil(Task task)
+    {
+        MarkWaiting();
+        try
+        {
+            await task; // rethrows if the task failed or was cancelled
+        }
+        finally
+        {
+            // Executing from here on (see SuspendIfNeeded), also when the task failed, so the subflow counts as running while the exception unwinds
+            await _suspensionBarrier.SuspendIfNeeded(this);
+        }
+    }
+
     // requests a sync and waits until the host has persisted one that contains every state written before this call.
     // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes
     public async Task WaitForSync()

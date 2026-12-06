@@ -85,10 +85,18 @@ public class Context
             _states.SetState(timeoutId, timeoutAt, typeof(DateTime), removeDescendants: false);           
         }
 
-        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
-        await using var cancellation = cancellationToken.Register(() => cancelled.TrySetException(new OperationCanceledException(cancellationToken)));
-        await _suspensionBarrier.SuspendedUntil(_subflowExecutions.Current, cancelled.Task, timeoutId, timeoutAt);
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var cancellation = cancellationToken.Register(() => tcs.TrySetException(new OperationCanceledException(cancellationToken)));
+        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () => tcs.TrySetResult());
+        try
+        {
+            await _subflowExecutions.Current.SuspendUntil(tcs.Task);
+        }
+        finally
+        {
+            // removed once the subflow is running again, so a fired timeout counts in MinimumTimeout until then
+            _states.TimeoutsManager.CancelTimeout(timeoutId);
+        }
     }
     
     private async Task<T> Parallel<T>(Func<Task<T>> subTask, bool flush = true)

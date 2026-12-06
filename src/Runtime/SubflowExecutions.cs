@@ -10,11 +10,14 @@ public class SubflowExecutions
     private readonly SyncBarrier _syncBarrier;
     // shared by all the subflows of the state machine
     private readonly SyncFlag _suspensionFlag;
+    // shared by all the subflows of the state machine
+    private readonly SuspensionBarrier _suspensionBarrier;
 
-    internal SubflowExecutions(SyncFlag suspensionFlag, SyncBarrier syncBarrier)
+    internal SubflowExecutions(SyncFlag suspensionFlag, SyncBarrier syncBarrier, SuspensionBarrier suspensionBarrier)
     {
         _suspensionFlag = suspensionFlag;
         _syncBarrier = syncBarrier;
+        _suspensionBarrier = suspensionBarrier;
     }
     
     private readonly AsyncLocal<SubflowExecution?> _current = new();
@@ -22,7 +25,7 @@ public class SubflowExecutions
 
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(_syncBarrier, _suspensionFlag);
+        var execution = new SubflowExecution(_syncBarrier, _suspensionFlag, _suspensionBarrier);
         lock (_lock)
             _executions.Add(execution.Id, execution);
 
