@@ -86,13 +86,9 @@ internal class SuspensionBarrier
         }
     }
 
-    // the subflow is at a wait. a subflow is at one wait at a time.
-    // MarkWaiting completes a suspension if none are running anymore (it takes the lock again, which is fine as the lock is reentrant)
-    private void LeaveWhileLocked(SubflowExecution subflow)
-        => subflow.MarkWaiting();
-
     // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting).
-    // stopping only lowers Running, so checking after the status change cannot miss the moment none are running
+    // stopping only lowers Running, so checking after the status change cannot miss the moment none are running.
+    // the barrier calls MarkWaiting with its lock held, so this takes the lock again, which is fine as the lock is reentrant
     public void CompleteIfAllSuspended()
     {
         lock (_lock)
@@ -122,7 +118,7 @@ internal class SuspensionBarrier
                 return;
             }
 
-            LeaveWhileLocked(subflow);
+            subflow.MarkWaiting();
         }
 
         await EnterWhenReleased(subflow);
@@ -140,7 +136,7 @@ internal class SuspensionBarrier
         }
 
         lock (_lock)
-            LeaveWhileLocked(subflow);
+            subflow.MarkWaiting();
         try
         {
             await task;
@@ -160,7 +156,7 @@ internal class SuspensionBarrier
         }
 
         lock (_lock)
-            LeaveWhileLocked(subflow);
+            subflow.MarkWaiting();
         try
         {
             return await task;
@@ -194,7 +190,7 @@ internal class SuspensionBarrier
                     if (timedOut.TrySetResult())
                         subflow.MarkReady();
             });
-            LeaveWhileLocked(subflow);
+            subflow.MarkWaiting();
         }
 
         try
