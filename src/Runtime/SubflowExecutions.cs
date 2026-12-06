@@ -23,6 +23,7 @@ public class SubflowExecutions
     private readonly AsyncLocal<SubflowExecution?> _current = new();
     public SubflowExecution Current => _current.Value ?? throw new InvalidOperationException("No subflow is executing");
 
+    // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
         var execution = new SubflowExecution(_syncBarrier, _suspensionFlag, _suspensionBarrier);
@@ -33,11 +34,15 @@ public class SubflowExecutions
         return execution;
     }
     
+    // the subflow has completed. removing it only lowers the barrier's Running, so checking afterwards cannot miss the moment none are running.
+    // the barrier is told after the lock is released, so the lock order stays barrier, then subflows
     public void Completed(SubflowExecution execution)
     {
         lock (_lock)
             if (!_executions.Remove(execution.Id))
                 throw new InvalidOperationException($"Subflow '{execution.Id}' is not in scope");
+
+        _suspensionBarrier.CompleteIfAllSuspended();
     }
     
     // the subflows in scope

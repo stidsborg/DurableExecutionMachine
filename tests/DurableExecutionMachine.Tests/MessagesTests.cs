@@ -143,7 +143,7 @@ public class MessagesTests
         _ = messages.Deliver("hello", idempotencyKey: null);
         suspensionBarrier.Release();
 
-        suspensionBarrier.Enter();
+        suspensionBarrier.SubflowExecutions.Started();
         var messageId = new ExecutionScopeId("0");
         var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: null);
 

@@ -10,7 +10,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
         var timeout = DateTime.UtcNow;
 
         barrier.RequestSuspension();
@@ -31,7 +31,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
         var completed = new TaskCompletionSource();
 
         var wait = barrier.SuspendedUntil(subflow, completed.Task, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(1));
@@ -47,7 +47,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
         var allSuspended = barrier.WaitForAllSuspended();
 
         Assert.AreEqual(5, await barrier.SuspendedWhile(subflow, Task.FromResult(5)));
@@ -62,7 +62,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
 
         barrier.RequestSuspension();
         var wait = barrier.SuspendedWhile(subflow, Task.FromResult(5));
@@ -80,7 +80,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
         var allSuspended = barrier.WaitForAllSuspended();
 
         Assert.IsFalse(await barrier.SuspendedUntil(subflow, Task.CompletedTask, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(-1)));
@@ -95,8 +95,8 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var first = barrier.Enter();
-        var second = barrier.Enter();
+        var first = barrier.SubflowExecutions.Started();
+        var second = barrier.SubflowExecutions.Started();
 
         var waited = new TaskCompletionSource();
         var wait = barrier.SuspendedWhile(second, waited.Task);
@@ -108,8 +108,8 @@ public class SuspensionBarrierTests
         await wait.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(2, barrier.Running);
 
-        barrier.Leave(first);
-        barrier.Leave(second);
+        barrier.SubflowExecutions.Completed(first);
+        barrier.SubflowExecutions.Completed(second);
         Assert.AreEqual(0, barrier.Total);
         Assert.AreEqual(0, barrier.Running);
     }
@@ -119,7 +119,7 @@ public class SuspensionBarrierTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var barrier = new SuspensionBarrier(timeoutsManager, new SyncBarrier());
-        var subflow = barrier.Enter();
+        var subflow = barrier.SubflowExecutions.Started();
 
         barrier.RequestSuspension();
         var wait = barrier.SuspendedWhile(subflow, Task.FromResult(5));
