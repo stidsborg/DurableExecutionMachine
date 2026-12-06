@@ -1,4 +1,5 @@
 using DurableExecutionMachine.Hosting;
+using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
 
 namespace DurableExecutionMachine.Tests;
@@ -21,6 +22,22 @@ internal static class TestHost
             else if (status != StateMachineStatus.Running)
                 return status;
         }
+    }
+
+    // a bare States wired as StateMachineFactory wires one: its SuspensionBarrier shares its TimeoutsManager and SyncBarrier
+    public static States NewStates(TimeoutsManager? timeoutsManager = null)
+    {
+        timeoutsManager ??= new TimeoutsManager();
+        var syncBarrier = new SyncBarrier();
+        return new States(new SuspensionBarrier(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
+    }
+
+    // as NewStates, restored from the bytes of an earlier run
+    public static States DeserializeStates(byte[] bytes)
+    {
+        var timeoutsManager = new TimeoutsManager();
+        var syncBarrier = new SyncBarrier();
+        return States.Deserialize(bytes, new SuspensionBarrier(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
     }
 
     // for tests that drive a bare States: syncs in the background whenever a sync is requested, for as long as the states live

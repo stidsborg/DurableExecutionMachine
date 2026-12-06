@@ -6,7 +6,7 @@ namespace DurableExecutionMachine.Runtime;
 // a subflow at a wait is Waiting until its wait is over, then Ready until it runs again (Executing).
 // a Ready subflow is stopped only while a suspension holds it, otherwise it is about to run.
 // a suspension is complete when none are running
-internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
+internal class SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
 {
     private readonly Lock _lock = new();
 
@@ -15,7 +15,7 @@ internal class SuspensionBarrier(TimeoutsManager timeoutsManager)
     private TaskCompletionSource? _allSuspended;
 
     // the subflows that have entered and not yet left, whether running or suspended
-    public SubflowExecutions SubflowExecutions { get; } = new(new SyncFlag());
+    public SubflowExecutions SubflowExecutions { get; } = new(new SyncFlag(), syncBarrier);
 
     public int Total => SubflowExecutions.Total;
 

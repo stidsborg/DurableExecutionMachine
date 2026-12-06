@@ -12,12 +12,12 @@ public class StatesTests
     [TestMethod]
     public void GetBytes_RoundTrips_ThroughDeserialize()
     {
-        var states = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
+        var states = TestHost.NewStates();
         states.SetState(new ExecutionScopeId(""), "root", typeof(string), removeDescendants: false);
         states.SetState(new ExecutionScopeId("0.1"), 42, typeof(int), removeDescendants: false);
         states.SetState(new ExecutionScopeId("1"), [], removeDescendants: false);
 
-        var restored = States.Deserialize(states.GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
+        var restored = TestHost.DeserializeStates(states.GetBytes());
 
         CollectionAssert.AreEqual(states.GetBytes(), restored.GetBytes());
     }
@@ -25,7 +25,7 @@ public class StatesTests
     [TestMethod]
     public void GetBytes_RoundTrips_WhenEmpty()
     {
-        var restored = States.Deserialize(new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
+        var restored = TestHost.DeserializeStates(TestHost.NewStates().GetBytes());
 
         Assert.AreEqual(0, restored.GetBytes().Length);
     }
@@ -33,9 +33,8 @@ public class StatesTests
     [TestMethod]
     public async Task DeserializeToDictionary_ReturnsCapturedValues()
     {
-        var timeoutsManager = new TimeoutsManager();
-        var suspensionBarrier = new SuspensionBarrier(timeoutsManager);
-        var states = new States(suspensionBarrier, timeoutsManager).AutoSynced();
+        var states = TestHost.NewStates().AutoSynced();
+        var suspensionBarrier = states.SuspensionBarrier;
         var subflowExecutions = suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages: null!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
@@ -56,7 +55,7 @@ public class StatesTests
     [TestMethod]
     public void RemoveDescendants_RemovesDescendants_ButNotSiblingsWithSamePrefix()
     {
-        var states = new States(new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager());
+        var states = TestHost.NewStates();
         foreach (var id in new[] { "1", "1.0", "1.0.0", "10", "10.0" })
             states.SetState(new ExecutionScopeId(id), id, typeof(string), removeDescendants: false);
 
