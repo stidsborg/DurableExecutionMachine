@@ -9,7 +9,6 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly Func<TFlow, TParam, Context, Task<TResult>> _startFlow;
     private readonly States _states;
     private readonly SuspensionBarrier _suspensionBarrier;
-    private readonly SyncFlag _suspensionFlag = new();
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     
@@ -30,7 +29,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         _states = states;
         _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
-        _subflowExecutions = new SubflowExecutions(_suspensionFlag);
+        _subflowExecutions = suspensionBarrier.SubflowExecutions;
         Context = CreateContext(states, suspensionBarrier, _subflowExecutions, timeoutsManager, utcNow);
     }
 
@@ -167,17 +166,15 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     private async Task<TResult> RunFlow(TFlow flow, TParam param)
     {
-        _suspensionBarrier.Enter();
+        var subflow = _suspensionBarrier.Enter();
         Context.Scope.SetRoot();
-        var subflow = _subflowExecutions.Started();
         try
         {
             return await _startFlow(flow, param, Context);
         }
         finally
         {
-            _subflowExecutions.Completed(subflow);
-            _suspensionBarrier.Leave();
+            _suspensionBarrier.Leave(subflow);
         }
     }
 }

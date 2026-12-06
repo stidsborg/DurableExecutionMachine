@@ -25,7 +25,7 @@ public class WhenAllTests
         firstGate.SetResult();
 
         CollectionAssert.AreEqual(new[] { 1, 2, 3 }, await whenAll);
-        Assert.AreEqual(0, suspensionBarrier.Running);
+        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
     }
 
     [TestMethod]
@@ -100,7 +100,7 @@ public class WhenAllTests
 
         siblingGate.SetResult();
         await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(() => whenAll);
-        Assert.AreEqual(0, firstSuspensionBarrier.Running);
+        Assert.AreEqual(1, firstSuspensionBarrier.Running, "only the root subflow is running");
 
         var replayStates = States.Deserialize(firstStates.GetBytes(), new SuspensionBarrier(new TimeoutsManager()), new TimeoutsManager()).AutoSynced();
         var replay = CreateContext(replayStates, new SuspensionBarrier(new TimeoutsManager()));
@@ -173,7 +173,7 @@ public class WhenAllTests
 
     private static Context CreateContext(States states, SuspensionBarrier suspensionBarrier)
     {
-        var subflowExecutions = new SubflowExecutions(new SyncFlag());
+        var subflowExecutions = suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages: null!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();

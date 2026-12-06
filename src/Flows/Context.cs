@@ -94,9 +94,8 @@ public class Context
     private async Task<T> Parallel<T>(Func<Task<T>> subTask, bool flush = true)
     {
         var subflowId = Scope.GetNextId();
-        _suspensionBarrier.Enter();
         // Parallel is async, so the new subflow is current only within it and its caller's is back once it returns
-        var subflow = _subflowExecutions.Started();
+        var subflow = _suspensionBarrier.Enter();
         try
         {
             return await Capture(subflowId, async () =>
@@ -107,8 +106,7 @@ public class Context
         }
         finally
         {
-            _subflowExecutions.Completed(subflow);
-            _suspensionBarrier.Leave();
+            _suspensionBarrier.Leave(subflow);
         }
     }
 

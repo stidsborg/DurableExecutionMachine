@@ -36,7 +36,7 @@ public class StatesTests
         var timeoutsManager = new TimeoutsManager();
         var suspensionBarrier = new SuspensionBarrier(timeoutsManager);
         var states = new States(suspensionBarrier, timeoutsManager).AutoSynced();
-        var subflowExecutions = new SubflowExecutions(new SyncFlag());
+        var subflowExecutions = suspensionBarrier.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages: null!, suspensionBarrier, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
