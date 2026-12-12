@@ -21,7 +21,8 @@ public class SubflowExecutions
 
     // the suspension requested by the host, if any. a subflow it holds waits for it to be lifted (see SubflowExecution.Held)
     private readonly SuspensionBarrier _suspensionBarrier;
-    private TaskCompletionSource? _allSuspended;
+    // the waiters of WaitForAllSuspended
+    private readonly AllSuspendedSignal _allSuspended = new();
 
     internal SubflowExecutions(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
     {
@@ -113,11 +114,7 @@ public class SubflowExecutions
     private void SignalIfAllSuspendedWhileLocked()
     {
         if (Running == 0)
-        {
-            // reset, so a later wait waits for the next time no subflow is running
-            _allSuspended?.TrySetResult();
-            _allSuspended = null;
-        }
+            _allSuspended.Signal();
     }
 
     // Ready subflows are held from now on, so they no longer count as running
@@ -154,8 +151,7 @@ public class SubflowExecutions
             if (Running == 0)
                 return Task.CompletedTask;
 
-            _allSuspended ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            return _allSuspended.Task;
+            return _allSuspended.Wait();
         }
     }
 }
