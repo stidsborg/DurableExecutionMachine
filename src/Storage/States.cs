@@ -44,23 +44,6 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         }
     }
     
-    public bool TryAddState(ExecutionScopeId id, object instance, Type instanceType, bool removeDescendants)
-        => TryAdd(id, new Lazy<byte[]>(() => Serialize(instance, instanceType)), removeDescendants);
-
-    private bool TryAdd(ExecutionScopeId id, Lazy<byte[]> data, bool removeDescendants)
-    {
-        lock (_lock)
-        {
-            if (!_states.TryAdd(id, data))
-                return false;
-
-            if (removeDescendants)
-                RemoveDescendants(id);
-
-            return true;
-        }
-    }
-    
     public void SetException(ExecutionScopeId id, FatalWorkflowException exception, bool removeDescendants)
     {
         lock (_lock)

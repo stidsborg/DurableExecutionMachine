@@ -75,7 +75,7 @@ internal class Messages
             ? new DateTime(existingTimeout, DateTimeKind.Utc)
             : timeout?.ToUniversalTime();
         if (!timeoutExists && timeoutAt is not null)
-            _states.TryAddState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
+            _states.SetState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
         
         var subflow = _subflowExecutions.Current;
         lock (_lock)
