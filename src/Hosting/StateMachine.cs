@@ -8,7 +8,6 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 {
     private readonly Func<TFlow, TParam, Context, Task<TResult>> _startFlow;
     private readonly States _states;
-    private readonly SuspensionBarrier _suspensionBarrier;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     
@@ -21,15 +20,14 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     internal StateMachine(
         Func<TFlow, TParam, Context, Task<TResult>> startFlow,
         States states,
-        SuspensionBarrier suspensionBarrier,
+        SubflowExecutions subflowExecutions,
         TimeoutsManager timeoutsManager,
         UtcNow utcNow)
     {
         _startFlow = startFlow;
         _states = states;
-        _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
-        _subflowExecutions = suspensionBarrier.SubflowExecutions;
+        _subflowExecutions = subflowExecutions;
         Context = CreateContext(states, _subflowExecutions, timeoutsManager, utcNow);
     }
 
@@ -55,7 +53,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
             if (_flowTask is { IsCompleted: true })
                 return StateMachineStatus.Completed;
 
-            return _suspensionBarrier.AllSuspended ? StateMachineStatus.Quiescent : StateMachineStatus.Running;
+            return _subflowExecutions.AllSuspended ? StateMachineStatus.Quiescent : StateMachineStatus.Running;
         }
     }
     
@@ -69,15 +67,15 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     public async Task Suspend()
     {
-        _suspensionBarrier.RequestSuspension();
-        await _suspensionBarrier.WaitForAllSuspended();
+        _subflowExecutions.RequestSuspension();
+        await _subflowExecutions.WaitForAllSuspended();
     }
 
     /// <summary>
     /// Completes when no subflow is running, i.e. every subflow is waiting or done. Unlike <see cref="Suspend"/>, nothing is held:
     /// a subflow that is woken afterwards runs again.
     /// </summary>
-    public Task Quiescence() => _suspensionBarrier.WaitForAllSuspended();
+    public Task Quiescence() => _subflowExecutions.WaitForAllSuspended();
 
     /// <summary>
     /// Completes when no subflow is running (see <see cref="Quiescence"/>) or a sync is requested that the last started sync doesn't cover.
@@ -126,7 +124,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     public void ResumeAfterSuspend()
     {
-        _suspensionBarrier.Release();
+        _subflowExecutions.Release();
     }
 
     public void Resume(TFlow flow)

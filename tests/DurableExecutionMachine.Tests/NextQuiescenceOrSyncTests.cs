@@ -40,7 +40,7 @@ public class NextQuiescenceOrSyncTests
 
         gates.ReleaseCapture.SetResult();
         var result = await next.WaitAsync(TimeSpan.FromSeconds(5));
-        // the message is already delivered, so the message wait doesn't leave the barrier: the wait completes when the flow returns,
+        // the message is already delivered, so the message wait never counts as suspended: the wait completes when the flow returns,
         // which is read as Completed, or as Quiescent just before the flow's task completes
         Assert.AreNotEqual(StateMachineStatus.Running, result.Status);
         Assert.IsFalse(result.IsSyncRequested);

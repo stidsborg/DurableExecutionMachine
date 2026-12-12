@@ -11,28 +11,28 @@ public class StateMachineFactory<TFlow, TParam, TResult>(
     {
         var timeoutsManager = new TimeoutsManager();
         var syncBarrier = new SyncBarrier();
-        var suspensionBarrier = new SuspensionBarrier(timeoutsManager, syncBarrier);
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
         return new StateMachine<TFlow, TParam, TResult>(
-            startFlow, new States(suspensionBarrier, timeoutsManager, syncBarrier), suspensionBarrier, timeoutsManager, utcNow: () => DateTime.UtcNow);
+            startFlow, new States(subflowExecutions, timeoutsManager, syncBarrier), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
     }
     
     public StateMachine<TFlow, TParam, TResult> New(Func<TFlow, TParam, Context, Task<TResult>> startFlow)
     {
         var timeoutsManager = new TimeoutsManager();
         var syncBarrier = new SyncBarrier();
-        var suspensionBarrier = new SuspensionBarrier(timeoutsManager, syncBarrier);
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
         return new StateMachine<TFlow, TParam, TResult>(
-            startFlow, new States(suspensionBarrier, timeoutsManager, syncBarrier), suspensionBarrier, timeoutsManager, utcNow: () => DateTime.UtcNow);
+            startFlow, new States(subflowExecutions, timeoutsManager, syncBarrier), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
     }
 
     public StateMachine<TFlow, TParam, TResult> Deserialize(byte[] bytes)
     {
         var timeoutsManager = new TimeoutsManager();
         var syncBarrier = new SyncBarrier();
-        var suspensionBarrier = new SuspensionBarrier(timeoutsManager, syncBarrier);
-        var states = States.Deserialize(bytes, suspensionBarrier, timeoutsManager, syncBarrier);
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
+        var states = States.Deserialize(bytes, subflowExecutions, timeoutsManager, syncBarrier);
         return new StateMachine<TFlow, TParam, TResult>(
-            startFlow, states, suspensionBarrier, timeoutsManager, utcNow: () => DateTime.UtcNow
+            startFlow, states, subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow
         );
     }
 }
