@@ -66,17 +66,6 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is Ready and a suspension holds it: the returned task completes when the suspension is lifted,
-    // by which time the release has handed the subflow over (see HandOver). called with the lock held
-    private Task Held() => _suspensionBarrier.Released();
-
-    // a release hands the Ready subflow over before it lifts the suspension: it runs, and a held subflow continues once the suspension is lifted.
-    // it runs to its next wait, even if a suspension is requested again before its continuation runs. called by SubflowExecutions.Release with the lock held
-    internal void HandOver()
-    {
-        MarkExecuting();
-    }
-
     public Task Wait(Func<bool> condition)
     {
         lock (_lock)
@@ -115,10 +104,10 @@ public class SubflowExecution
                 return;
             }
 
-            released = Held();
+            released = _suspensionBarrier.Released();
         }
 
-        // the release that completes this has handed the subflow over (see HandOver), so it runs even if a suspension is requested again first.
+        // the release that completes this has handed the subflow over (see SubflowExecutions.Release), so it runs even if a suspension is requested again first.
         // it counted as running from the release, before its fired timeout is removed here
         await released;
         if (timeoutId != null)
@@ -140,11 +129,11 @@ public class SubflowExecution
 
             // held at once: a Ready subflow does not count as running while a suspension is requested, which may signal the waiters of WaitForAllSuspended
             _currentStatus = Ready;
-            released = Held();
+            released = _suspensionBarrier.Released();
             _subflowExecutions.SignalIfAllSuspended();
         }
 
-        // the release that completes this has handed the subflow over (see HandOver), so it is Executing
+        // the release that completes this has handed the subflow over (see SubflowExecutions.Release), so it is Executing
         await released;
     }
 

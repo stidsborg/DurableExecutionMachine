@@ -134,7 +134,7 @@ public class SubflowExecutions
                 return;
 
             foreach (var subflow in WithStatus(Ready))
-                subflow.HandOver();
+                subflow.MarkExecuting();
 
             _suspensionBarrier.Release();
         }
