@@ -135,7 +135,8 @@ public class MessagesTests
     {
         var states = TestHost.NewStates();
         var suspensionBarrier = states.SuspensionBarrier;
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
+        // no subflow yet: the later wait's subflow is started once the suspension is released
+        var messages = new Messages(states, suspensionBarrier.SubflowExecutions, new TimeoutsManager(), Now);
         messages.Initialize();
 
         suspensionBarrier.RequestSuspension();
@@ -271,10 +272,11 @@ public class MessagesTests
     }
 
     // Subscribe needs a current subflow, which a state machine starts for the flow.
+    // started in the barrier's own SubflowExecutions, so the barrier counts it, as in a state machine.
     // set here, outside an async method, so it stays current in the calling test
     private static SubflowExecutions StartedSubflowExecutions(SuspensionBarrier suspensionBarrier)
     {
-        var subflowExecutions = new SubflowExecutions(new SyncFlag(), new SyncBarrier(), suspensionBarrier);
+        var subflowExecutions = suspensionBarrier.SubflowExecutions;
         subflowExecutions.Started();
         return subflowExecutions;
     }
