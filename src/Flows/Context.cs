@@ -97,7 +97,7 @@ public class Context
         }
     }
     
-    // runs subTask as a subflow of its own, with its result captured: the barrier counts it from here until it completes.
+    // runs subTask as a subflow of its own, with its result captured: SubflowExecutions counts it from here until it completes.
     // it runs concurrently only because the caller starts several before awaiting them.
     // async, so the new subflow is current only within it and its caller's is back once it returns
     private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush)

@@ -13,7 +13,7 @@ public class WhenAllTests
     public async Task WhenAll_ReturnsResultsInArgumentOrder_WhenChildrenCompleteOutOfOrder()
     {
         var states = TestHost.NewStates().AutoSynced();
-        var suspensionBarrier = states.SuspensionBarrier;
+        var subflowExecutions = states.SubflowExecutions;
         var ctx = CreateContext(states);
         var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -25,7 +25,7 @@ public class WhenAllTests
         firstGate.SetResult();
 
         CollectionAssert.AreEqual(new[] { 1, 2, 3 }, await whenAll);
-        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
+        Assert.AreEqual(1, subflowExecutions.Running, "only the root subflow is running");
     }
 
     [TestMethod]
@@ -87,7 +87,7 @@ public class WhenAllTests
     public async Task WhenAll_JoinsRemainingChildren_BeforeThrowingFailedChildsException()
     {
         var firstStates = TestHost.NewStates().AutoSynced();
-        var firstSuspensionBarrier = firstStates.SuspensionBarrier;
+        var firstSubflowExecutions = firstStates.SubflowExecutions;
         var firstRun = CreateContext(firstStates);
         var siblingGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var whenAll = firstRun.WhenAll<int>([
@@ -100,7 +100,7 @@ public class WhenAllTests
 
         siblingGate.SetResult();
         await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(() => whenAll);
-        Assert.AreEqual(1, firstSuspensionBarrier.Running, "only the root subflow is running");
+        Assert.AreEqual(1, firstSubflowExecutions.Running, "only the root subflow is running");
 
         var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
         var replay = CreateContext(replayStates);
@@ -173,7 +173,7 @@ public class WhenAllTests
 
     private static Context CreateContext(States states)
     {
-        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var subflowExecutions = states.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages: null!, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();

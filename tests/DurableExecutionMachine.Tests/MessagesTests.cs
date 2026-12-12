@@ -13,12 +13,12 @@ public class MessagesTests
     public async Task Deliver_IgnoresDuplicateIdempotencyKey_AfterRestart()
     {
         var firstStates = TestHost.NewStates();
-        var firstRun = new Messages(firstStates, StartedSubflowExecutions(firstStates.SuspensionBarrier), new TimeoutsManager(), Now);
+        var firstRun = new Messages(firstStates, StartedSubflowExecutions(firstStates.SubflowExecutions), new TimeoutsManager(), Now);
         firstRun.Initialize();
         _ = firstRun.Deliver("hello", idempotencyKey: "key");
 
         var restartedStates = TestHost.DeserializeStates(firstStates.GetBytes());
-        var restarted = new Messages(restartedStates, StartedSubflowExecutions(restartedStates.SuspensionBarrier), new TimeoutsManager(), Now);
+        var restarted = new Messages(restartedStates, StartedSubflowExecutions(restartedStates.SubflowExecutions), new TimeoutsManager(), Now);
         restarted.Initialize();
         var duplicate = restarted.Deliver("hello", idempotencyKey: "key");
 
@@ -38,7 +38,7 @@ public class MessagesTests
     public async Task Deliver_DuplicateIdempotencyKey_CompletesOnlyAfterNextFlush()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SubflowExecutions), new TimeoutsManager(), Now);
         messages.Initialize();
         var original = messages.Deliver("hello", idempotencyKey: "key");
         var duplicate = messages.Deliver("hello", idempotencyKey: "key");
@@ -57,7 +57,7 @@ public class MessagesTests
     {
         var createdAt = new DateTime(2026, 10, 18, 12, 0, 0, DateTimeKind.Utc);
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), utcNow: () => createdAt);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SubflowExecutions), new TimeoutsManager(), utcNow: () => createdAt);
         messages.Initialize();
         _ = messages.Deliver("hello", idempotencyKey: "key");
 
@@ -71,7 +71,7 @@ public class MessagesTests
     public async Task Deliver_SkipsMessage_WhenFilterThrows()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SubflowExecutions), new TimeoutsManager(), Now);
         messages.Initialize();
         var messageId = new ExecutionScopeId("0");
         var subscription = messages.Subscribe(
@@ -97,7 +97,7 @@ public class MessagesTests
     public void Deliver_StoresMessage_WithoutFlushing()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SubflowExecutions), new TimeoutsManager(), Now);
         messages.Initialize();
 
         var flushed = messages.Deliver("hello", idempotencyKey: null);
@@ -117,7 +117,7 @@ public class MessagesTests
     public void Deliver_IgnoresDuplicateIdempotencyKey()
     {
         var states = TestHost.NewStates();
-        var messages = new Messages(states, StartedSubflowExecutions(states.SuspensionBarrier), new TimeoutsManager(), Now);
+        var messages = new Messages(states, StartedSubflowExecutions(states.SubflowExecutions), new TimeoutsManager(), Now);
         messages.Initialize();
 
         _ = messages.Deliver("hello", idempotencyKey: "key");
@@ -134,17 +134,17 @@ public class MessagesTests
     public async Task Deliver_WhileSuspended_IsReceivedByLaterWait()
     {
         var states = TestHost.NewStates();
-        var suspensionBarrier = states.SuspensionBarrier;
+        var subflowExecutions = states.SubflowExecutions;
         // no subflow yet: the later wait's subflow is started once the suspension is released
-        var messages = new Messages(states, suspensionBarrier.SubflowExecutions, new TimeoutsManager(), Now);
+        var messages = new Messages(states, subflowExecutions, new TimeoutsManager(), Now);
         messages.Initialize();
 
-        suspensionBarrier.RequestSuspension();
-        await suspensionBarrier.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
+        subflowExecutions.RequestSuspension();
+        await subflowExecutions.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
         _ = messages.Deliver("hello", idempotencyKey: null);
-        suspensionBarrier.Release();
+        subflowExecutions.Release();
 
-        suspensionBarrier.SubflowExecutions.Started();
+        subflowExecutions.Started();
         var messageId = new ExecutionScopeId("0");
         var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: null);
 
@@ -247,36 +247,34 @@ public class MessagesTests
     [TestMethod]
     public async Task Subscribe_ReceivesMessage_DeliveredAfterTimeoutFired_BeforeTheWaitRunsAgain()
     {
-        var (timeoutsManager, suspensionBarrier, states, messages) = NewMessages();
+        var (timeoutsManager, subflowExecutions, states, messages) = NewMessages();
         var messageId = new ExecutionScopeId("0");
-        suspensionBarrier.RequestSuspension();
+        subflowExecutions.RequestSuspension();
 
         var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: DateTime.UtcNow.AddMinutes(-1));
         timeoutsManager.NotifyExpiredTimeouts();
         _ = messages.Deliver("hello", idempotencyKey: null);
-        suspensionBarrier.Release();
+        subflowExecutions.Release();
 
         Assert.AreEqual("hello", await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
         var stored = States.DeserializeToDictionary(states.GetBytes());
         Assert.AreEqual("hello", stored[messageId]);
     }
 
-    private static (TimeoutsManager, SuspensionBarrier, States, Messages) NewMessages()
+    private static (TimeoutsManager, SubflowExecutions, States, Messages) NewMessages()
     {
         var timeoutsManager = new TimeoutsManager();
         var states = TestHost.NewStates(timeoutsManager);
-        var suspensionBarrier = states.SuspensionBarrier;
-        var messages = new Messages(states, StartedSubflowExecutions(suspensionBarrier), timeoutsManager, Now);
+        var subflowExecutions = states.SubflowExecutions;
+        var messages = new Messages(states, StartedSubflowExecutions(subflowExecutions), timeoutsManager, Now);
         messages.Initialize();
-        return (timeoutsManager, suspensionBarrier, states, messages);
+        return (timeoutsManager, subflowExecutions, states, messages);
     }
 
     // Subscribe needs a current subflow, which a state machine starts for the flow.
-    // started in the barrier's own SubflowExecutions, so the barrier counts it, as in a state machine.
     // set here, outside an async method, so it stays current in the calling test
-    private static SubflowExecutions StartedSubflowExecutions(SuspensionBarrier suspensionBarrier)
+    private static SubflowExecutions StartedSubflowExecutions(SubflowExecutions subflowExecutions)
     {
-        var subflowExecutions = suspensionBarrier.SubflowExecutions;
         subflowExecutions.Started();
         return subflowExecutions;
     }

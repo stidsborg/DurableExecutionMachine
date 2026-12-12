@@ -13,7 +13,7 @@ public class WhenAnyTests
     public async Task WhenAny_ReturnsFirstToFinish_AndCancelsTheOthersToken()
     {
         var states = NewStates();
-        var suspensionBarrier = states.SuspensionBarrier;
+        var subflowExecutions = states.SubflowExecutions;
         var ctx = CreateContext(states);
         var loserToken = CancellationToken.None;
 
@@ -24,7 +24,7 @@ public class WhenAnyTests
 
         Assert.AreEqual("winner", winner);
         Assert.IsTrue(loserToken.IsCancellationRequested);
-        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
+        Assert.AreEqual(1, subflowExecutions.Running, "only the root subflow is running");
     }
 
     [TestMethod]
@@ -32,7 +32,7 @@ public class WhenAnyTests
     {
         var timeoutsManager = new TimeoutsManager();
         var states = NewStates(timeoutsManager);
-        var suspensionBarrier = states.SuspensionBarrier;
+        var subflowExecutions = states.SubflowExecutions;
         var ctx = CreateContext(states);
         var loserCancelled = false;
 
@@ -49,14 +49,14 @@ public class WhenAnyTests
         Assert.AreEqual(2, winner);
         Assert.IsTrue(loserCancelled);
         Assert.IsNull(timeoutsManager.MinimumTimeout);
-        Assert.AreEqual(1, suspensionBarrier.Running, "only the root subflow is running");
+        Assert.AreEqual(1, subflowExecutions.Running, "only the root subflow is running");
     }
 
     [TestMethod]
     public async Task WhenAny_CancelsLosingMessage_SoALaterWaitReceivesTheMessage()
     {
         var states = NewStates();
-        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var subflowExecutions = states.SubflowExecutions;
         var messages = new Messages(states, subflowExecutions, states.TimeoutsManager, () => DateTime.UtcNow);
         messages.Initialize();
         var ctx = CreateContext(states, messages);
@@ -328,7 +328,7 @@ public class WhenAnyTests
 
     private static Context CreateContext(States states, Messages? messages = null)
     {
-        var subflowExecutions = states.SuspensionBarrier.SubflowExecutions;
+        var subflowExecutions = states.SubflowExecutions;
         var ctx = new Context(new ExecutionScope(), states, messages!, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
