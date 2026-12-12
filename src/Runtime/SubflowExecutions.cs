@@ -27,7 +27,7 @@ public class SubflowExecutions
     {
         _timeoutsManager = timeoutsManager;
         _syncBarrier = syncBarrier;
-        _suspensionBarrier = new SuspensionBarrier(Lock);
+        _suspensionBarrier = new SuspensionBarrier();
     }
 
     private readonly AsyncLocal<SubflowExecution?> _current = new();
