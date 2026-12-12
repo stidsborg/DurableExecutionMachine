@@ -125,9 +125,10 @@ public class SubflowExecution
             _timeoutsManager.CancelTimeout(timeoutId);
     }
 
-    // returns with the subflow Executing: either no suspension was requested, or it was held and then released
+    // for a running subflow, i.e. one that is Executing. returns with the subflow Executing: either no suspension was requested, or it was held and then released
     internal async Task SuspendIfNeeded()
     {
+        Task released;
         lock (_lock)
         {
             if (!_suspensionBarrier.IsRequested)
@@ -137,10 +138,14 @@ public class SubflowExecution
                 return;
             }
 
-            MarkWaiting();
+            // held at once: a Ready subflow does not count as running while a suspension is requested, which may signal the waiters of WaitForAllSuspended
+            _currentStatus = Ready;
+            released = Held();
+            _subflowExecutions.SignalIfAllSuspended();
         }
 
-        await ResumeAfterWait();
+        // the release that completes this has handed the subflow over (see HandOver), so it is Executing
+        await released;
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
@@ -237,8 +242,8 @@ public class SubflowExecution
         }
         finally
         {
-            // Executing from here on (see SuspendIfNeeded), also when the task failed, so the subflow counts as running while the exception unwinds
-            await SuspendIfNeeded();
+            // Executing from here on (see ResumeAfterWait), also when the task failed, so the subflow counts as running while the exception unwinds
+            await ResumeAfterWait();
         }
     }
 
