@@ -82,7 +82,7 @@ internal class Messages
             _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow);
         
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
-        TryToDeliver();
+        DeliverMatchingMessages();
         
         await using var cancellation = cancellationToken.Register(() =>
         {
@@ -116,7 +116,7 @@ internal class Messages
         }
     }
 
-    private void TryToDeliver()
+    private void DeliverMatchingMessages()
     {
         lock (_lock)
         {
@@ -152,7 +152,7 @@ internal class Messages
     public Task Deliver(object message, string? idempotencyKey)
     {
         var flushed = AddToInbox(message, idempotencyKey);
-        TryToDeliver();
+        DeliverMatchingMessages();
         return flushed;
     }
 
