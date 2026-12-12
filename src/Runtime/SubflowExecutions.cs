@@ -101,9 +101,10 @@ public class SubflowExecutions
     // true when no subflow is running, i.e. when WaitForAllSuspended would complete at once
     internal bool AllSuspended => Running == 0;
 
-    // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting),
-    // or that has completed. stopping only lowers Running, so checking after the status change cannot miss the moment none are running.
-    // a subflow calls MarkWaiting with the lock held, so this takes the lock again, which is fine as the lock is reentrant
+    // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting)
+    // or to Ready while a suspension is requested (see SubflowExecution.SuspendIfNeeded), or that has completed.
+    // stopping only lowers Running, so checking after the status change cannot miss the moment none are running.
+    // a subflow may call this with the lock held, so this takes the lock again, which is fine as the lock is reentrant
     internal void SignalIfAllSuspended()
     {
         lock (Lock)
