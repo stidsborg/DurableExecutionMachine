@@ -71,7 +71,7 @@ internal class TimeoutsManager : IDisposable
             .ZeroIfNegative()
             .CapAtOneDay();
         
-        _timer.Change(delay, Timeout.InfiniteTimeSpan);
+        _timer.Change(dueTime: delay, period: Timeout.InfiniteTimeSpan);
     }
 
     public void Dispose()
