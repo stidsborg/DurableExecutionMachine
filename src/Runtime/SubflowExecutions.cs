@@ -19,14 +19,15 @@ public class SubflowExecutions
     // shared by all the subflows of the state machine
     private readonly TimeoutsManager _timeoutsManager;
 
-    // true while a suspension is requested. a subflow it holds waits for its own release (see SubflowExecution.Held)
-    private bool _suspensionRequested;
+    // the suspension requested by the host, if any. a subflow it holds waits for it to be lifted (see SubflowExecution.Held)
+    private readonly SuspensionBarrier _suspensionBarrier;
     private TaskCompletionSource? _allSuspended;
 
     internal SubflowExecutions(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
     {
         _timeoutsManager = timeoutsManager;
         _syncBarrier = syncBarrier;
+        _suspensionBarrier = new SuspensionBarrier(Lock);
     }
 
     private readonly AsyncLocal<SubflowExecution?> _current = new();
@@ -35,7 +36,7 @@ public class SubflowExecutions
     // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(this, _syncBarrier, _timeoutsManager);
+        var execution = new SubflowExecution(this, _syncBarrier, _suspensionBarrier, _timeoutsManager);
         lock (Lock)
             _executions.Add(execution.Id, execution);
 
@@ -83,16 +84,6 @@ public class SubflowExecutions
             return _executions.ToDictionary(kv => kv.Key, kv => kv.Value.CurrentStatus);
     }
 
-    // true while a suspension is requested. the subflows read it with the lock held, so deciding whether one is held is one step
-    internal bool IsSuspensionRequested
-    {
-        get
-        {
-            lock (Lock)
-                return _suspensionRequested;
-        }
-    }
-
     // subflows that are not stopped. never more than Total
     internal int Running
     {
@@ -100,7 +91,7 @@ public class SubflowExecutions
         {
             lock (Lock)
             {
-                var held = _suspensionRequested;
+                var held = _suspensionBarrier.IsRequested;
                 return Count(status => status != Waiting && !(status == Ready && held));
             }
         }
@@ -134,24 +125,25 @@ public class SubflowExecutions
     {
         lock (Lock)
         {
-            _suspensionRequested = true;
+            _suspensionBarrier.Request();
             CompleteIfAllSuspendedWhileLocked();
         }
     }
 
-    // hands every Ready subflow over: it runs to its next wait, even if a suspension is requested again before its continuation runs.
+    // hands every Ready subflow over, then lifts the suspension, which lets the held subflows continue.
+    // a handed over subflow runs to its next wait, even if a suspension is requested again before its continuation runs.
     // a Waiting subflow is not touched, so a later suspension can hold it once its wait is over
     internal void Release()
     {
         lock (Lock)
         {
-            if (!_suspensionRequested)
+            if (!_suspensionBarrier.IsRequested)
                 return;
-
-            _suspensionRequested = false;
 
             foreach (var subflow in WithStatus(Ready))
                 subflow.HandOver();
+
+            _suspensionBarrier.Release();
         }
     }
 
