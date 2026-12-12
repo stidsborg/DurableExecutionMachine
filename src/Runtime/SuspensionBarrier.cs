@@ -8,13 +8,15 @@ namespace DurableExecutionMachine.Runtime;
 // a suspension is complete when none are running
 internal class SuspensionBarrier
 {
-    private readonly Lock _lock = new();
+    // the lock of its SubflowExecutions, which also guards every subflow's status
+    private readonly Lock _lock;
     private readonly TimeoutsManager timeoutsManager;
 
     public SuspensionBarrier(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
     {
         this.timeoutsManager = timeoutsManager;
         SubflowExecutions = new(new SyncFlag(), syncBarrier, this);
+        _lock = SubflowExecutions.Lock;
     }
 
     // non-null while a suspension is requested, and completed when it is released

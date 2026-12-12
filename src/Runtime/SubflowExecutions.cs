@@ -5,7 +5,9 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecutions
 {
     private readonly Dictionary<Guid, SubflowExecution> _executions = new();
-    private readonly Lock _lock = new();
+    // the one lock of the state machine's subflows: it guards the subflows in scope, every subflow's status and the barrier's state,
+    // so a status change and the barrier's reading of all statuses happen one at a time
+    internal Lock Lock { get; } = new();
     // shared by all the subflows of the state machine
     private readonly SyncBarrier _syncBarrier;
     // shared by all the subflows of the state machine
@@ -26,19 +28,18 @@ public class SubflowExecutions
     // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(_syncBarrier, _suspensionFlag, _suspensionBarrier);
-        lock (_lock)
+        var execution = new SubflowExecution(this, _syncBarrier, _suspensionFlag, _suspensionBarrier);
+        lock (Lock)
             _executions.Add(execution.Id, execution);
 
         _current.Value = execution;
         return execution;
     }
     
-    // the subflow has completed. removing it only lowers the barrier's Running, so checking afterwards cannot miss the moment none are running.
-    // the barrier is told after the lock is released, so the lock order stays barrier, then subflows
+    // the subflow has completed. removing it only lowers the barrier's Running, so checking afterwards cannot miss the moment none are running
     public void Completed(SubflowExecution execution)
     {
-        lock (_lock)
+        lock (Lock)
             if (!_executions.Remove(execution.Id))
                 throw new InvalidOperationException($"Subflow '{execution.Id}' is not in scope");
 
@@ -50,7 +51,7 @@ public class SubflowExecutions
     {
         get
         {
-            lock (_lock)
+            lock (Lock)
                 return _executions.Count;
         }
     }
@@ -58,20 +59,20 @@ public class SubflowExecutions
     // the subflows in scope whose status matches. each status is read once, so a subflow is counted at most once even if it changes meanwhile
     public int Count(Func<SubflowExecutionStatus, bool> predicate)
     {
-        lock (_lock)
+        lock (Lock)
             return _executions.Values.Count(execution => predicate(execution.CurrentStatus));
     }
 
     // the subflows in scope with the status
     public IReadOnlyList<SubflowExecution> WithStatus(SubflowExecutionStatus status)
     {
-        lock (_lock)
+        lock (Lock)
             return _executions.Values.Where(execution => execution.CurrentStatus == status).ToList();
     }
 
     public IReadOnlyDictionary<Guid, SubflowExecutionStatus> GetStatuses()
     {
-        lock (_lock)
+        lock (Lock)
             return _executions.ToDictionary(kv => kv.Key, kv => kv.Value.CurrentStatus);
     }
 }

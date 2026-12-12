@@ -8,10 +8,12 @@ public class SubflowExecution
     private readonly SyncBarrier _syncBarrier;
     private readonly SyncFlag _suspensionFlag;
     private readonly SuspensionBarrier _suspensionBarrier;
-    private readonly Lock _lock = new();
+    // the lock of the SubflowExecutions the subflow is in, shared by all its subflows and the barrier
+    private readonly Lock _lock;
 
-    internal SubflowExecution(SyncBarrier syncBarrier, SyncFlag suspensionFlag, SuspensionBarrier suspensionBarrier)
+    internal SubflowExecution(SubflowExecutions subflowExecutions, SyncBarrier syncBarrier, SyncFlag suspensionFlag, SuspensionBarrier suspensionBarrier)
     {
+        _lock = subflowExecutions.Lock;
         _syncBarrier = syncBarrier;
         _suspensionFlag = suspensionFlag;
         _suspensionBarrier = suspensionBarrier;
@@ -28,8 +30,7 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is at a wait. it no longer counts as running, which may complete a suspension.
-    // the barrier is told after the lock is released, so the lock order stays barrier, then subflow
+    // the subflow is at a wait. it no longer counts as running, which may complete a suspension
     public void MarkWaiting()
     {
         lock (_lock)
