@@ -40,7 +40,7 @@ internal class TimeoutsManager : IDisposable
                     // the waiter removes its timeout once it is running again
                     expired.Add(registeredTimeout);
 
-            if (MinimumTimeout is { } nextTimeout)
+            if (MinimumTimeout is DateTime nextTimeout)
                 ScheduleWakeUp(nextTimeout);
         }
 
