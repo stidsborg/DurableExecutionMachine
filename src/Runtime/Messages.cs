@@ -83,7 +83,24 @@ internal class Messages
         
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
         DeliverMatchingMessages();
-        
+
+        // registered after delivering, so a message already in the inbox wins over a timeout that is already due
+        if (timeoutAt is not null)
+            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, () =>
+            {
+                lock (_lock)
+                {
+                    // the subscription is removed by whoever resolves the wait first: a delivery, a cancellation or this timeout
+                    if (!_subscriptions.Remove(messageId))
+                        return;
+
+                    _states.SetNull(messageId, removeDescendants: false);
+                    // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
+                    subflow.MarkReady();
+                    tcs.SetResult(null);
+                }
+            });
+
         await using var cancellation = cancellationToken.Register(() =>
         {
             lock (_lock)
@@ -98,21 +115,14 @@ internal class Messages
             }
         });
 
-        if (timeoutAt is null)
-            return await subflow.SuspendedWhile(tcs.Task);
-
-        if (!await subflow.SuspendedUntil(tcs.Task, timeoutId, timeoutAt.Value))
-            return await tcs.Task;
-
-        lock (_lock)
+        try
         {
-            // the subscription is removed by whoever resolves the wait first: a delivery, a cancellation or this timeout.
-            // a message delivered after the timeout fired, but before this subflow ran again, wins
-            if (!_subscriptions.Remove(messageId))
-                return tcs.Task.GetAwaiter().GetResult();
-
-            _states.SetNull(messageId, removeDescendants: false);
-            return null;
+            return await subflow.SuspendedWhile(tcs.Task);
+        }
+        finally
+        {
+            // removed once the subflow is running again, so a fired timeout counts in MinimumTimeout until then
+            _timeoutsManager.CancelTimeout(timeoutId);
         }
     }
 
