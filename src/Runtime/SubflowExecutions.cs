@@ -107,14 +107,8 @@ public class SubflowExecutions
     internal void SignalIfAllSuspended()
     {
         lock (Lock)
-            SignalIfAllSuspendedWhileLocked();
-    }
-
-    // Running takes the lock again, which is fine as the lock is reentrant
-    private void SignalIfAllSuspendedWhileLocked()
-    {
-        if (Running == 0)
-            _allSuspended.Signal();
+            if (Running == 0)
+                _allSuspended.Signal();
     }
 
     // Ready subflows are held from now on, so they no longer count as running
@@ -123,7 +117,8 @@ public class SubflowExecutions
         lock (Lock)
         {
             _suspensionBarrier.Request();
-            SignalIfAllSuspendedWhileLocked();
+            if (Running == 0)
+                _allSuspended.Signal();
         }
     }
 
