@@ -19,8 +19,8 @@ internal class SuspensionBarrier
         _lock = SubflowExecutions.Lock;
     }
 
-    // non-null while a suspension is requested, and completed when it is released
-    private TaskCompletionSource? _released;
+    // true while a suspension is requested. a subflow it holds waits for its own release (see SubflowExecution.Held)
+    private bool _suspensionRequested;
     private TaskCompletionSource? _allSuspended;
 
     // the subflows that have entered and not yet left, whether running or suspended
@@ -35,7 +35,7 @@ internal class SuspensionBarrier
         {
             lock (_lock)
             {
-                var held = _released != null;
+                var held = _suspensionRequested;
                 return SubflowExecutions.Count(status => status != Waiting && !(status == Ready && held));
             }
         }
@@ -52,7 +52,7 @@ internal class SuspensionBarrier
             // the wait is over, so the subflow is ready, but held while a suspension is requested.
             // a subflow that a release has already handed over is Executing, which MarkReady leaves as it is, and it is not held again
             subflow.MarkReady();
-            if (_released == null || subflow.CurrentStatus == Executing)
+            if (!_suspensionRequested || subflow.CurrentStatus == Executing)
             {
                 subflow.MarkExecuting();
                 // removed together with counting the subflow as running, so a fired timeout counts until then
@@ -61,7 +61,7 @@ internal class SuspensionBarrier
                 return;
             }
 
-            released = _released.Task;
+            released = subflow.Held();
         }
 
         // the release that completes this has handed the subflow over (see Release), so it runs even if a suspension is requested again first.
@@ -96,7 +96,7 @@ internal class SuspensionBarrier
     {
         lock (_lock)
         {
-            if (_released == null)
+            if (!_suspensionRequested)
             {
                 // decided not held, and running, in one step: a suspension requested from now on counts this subflow as running
                 subflow.MarkExecuting();
@@ -199,7 +199,7 @@ internal class SuspensionBarrier
     {
         lock (_lock)
         {
-            _released ??= NewTcs();
+            _suspensionRequested = true;
             CompleteIfAllSuspendedWhileLocked();
         }
     }
@@ -208,20 +208,16 @@ internal class SuspensionBarrier
     // a Waiting subflow is not touched, so a later suspension can hold it once its wait is over
     public void Release()
     {
-        TaskCompletionSource? released;
         lock (_lock)
         {
-            if (_released == null)
+            if (!_suspensionRequested)
                 return;
 
-            released = _released;
-            _released = null;
+            _suspensionRequested = false;
 
             foreach (var subflow in SubflowExecutions.WithStatus(Ready))
-                subflow.MarkExecuting();
+                subflow.HandOver();
         }
-
-        released.SetResult();
     }
 
     public Task WaitForAllSuspended()

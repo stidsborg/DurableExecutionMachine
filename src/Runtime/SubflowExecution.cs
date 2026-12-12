@@ -10,6 +10,8 @@ public class SubflowExecution
     private readonly SuspensionBarrier _suspensionBarrier;
     // the lock of the SubflowExecutions the subflow is in, shared by all its subflows and the barrier
     private readonly Lock _lock;
+    // non-null while a suspension holds the subflow, and completed when a release hands it over
+    private TaskCompletionSource? _released;
 
     internal SubflowExecution(SubflowExecutions subflowExecutions, SyncBarrier syncBarrier, SyncFlag suspensionFlag, SuspensionBarrier suspensionBarrier)
     {
@@ -60,6 +62,23 @@ public class SubflowExecution
                 _ => throw new ArgumentOutOfRangeException()
             };
         }    
+    }
+
+    // the subflow is Ready and a suspension holds it: the returned task completes when a release hands it over (see HandOver).
+    // called by the barrier with the lock held
+    internal Task Held()
+    {
+        _released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _released.Task;
+    }
+
+    // a release hands the Ready subflow over: it runs, and a held subflow continues. it runs to its next wait,
+    // even if a suspension is requested again before its continuation runs. called by the barrier with the lock held
+    internal void HandOver()
+    {
+        MarkExecuting();
+        _released?.SetResult();
+        _released = null;
     }
 
     public Task Wait(Func<bool> condition)
