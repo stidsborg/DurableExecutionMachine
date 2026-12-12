@@ -97,7 +97,8 @@ public class SubflowExecution
         return Task.CompletedTask;
     }
 
-    private async Task EnterWhenReleased(ExecutionScopeId? timeoutId = null)
+    // ends a wait begun with MarkWaiting: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
+    private async Task ResumeAfterWait(ExecutionScopeId? timeoutId = null)
     {
         Task released;
         lock (_lock)
@@ -139,7 +140,7 @@ public class SubflowExecution
             MarkWaiting();
         }
 
-        await EnterWhenReleased();
+        await ResumeAfterWait();
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
@@ -161,7 +162,7 @@ public class SubflowExecution
         }
         finally
         {
-            await EnterWhenReleased();
+            await ResumeAfterWait();
         }
     }
 
@@ -181,7 +182,7 @@ public class SubflowExecution
         }
         finally
         {
-            await EnterWhenReleased();
+            await ResumeAfterWait();
         }
     }
 
@@ -223,7 +224,7 @@ public class SubflowExecution
         finally
         {
             timedOut.TrySetResult();
-            await EnterWhenReleased(timeoutId);
+            await ResumeAfterWait(timeoutId);
         }
     }
 
