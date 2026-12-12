@@ -6,43 +6,6 @@ namespace DurableExecutionMachine.Tests;
 public class SubflowExecutionsTests
 {
     [TestMethod]
-    public async Task SuspendedUntil_FiredTimeout_IsPartOfMinimumTimeout_UntilTheSubflowRunsAgain()
-    {
-        using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
-        var subflow = subflowExecutions.Started();
-        var timeout = DateTime.UtcNow;
-
-        subflowExecutions.RequestSuspension();
-        var wait = subflow.SuspendedUntil(new TaskCompletionSource().Task, new ExecutionScopeId("0"), timeout);
-        timeoutsManager.NotifyExpiredTimeouts();
-
-        Assert.IsFalse(wait.IsCompleted, "the timeout fired, but the subflow is held by the suspension");
-        Assert.AreEqual(timeout, timeoutsManager.MinimumTimeout);
-
-        subflowExecutions.Release();
-        Assert.IsTrue(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.IsNull(timeoutsManager.MinimumTimeout);
-        Assert.AreEqual(1, subflowExecutions.Running);
-    }
-
-    [TestMethod]
-    public async Task SuspendedUntil_ReturnsFalse_AndRemovesTheTimeout_WhenTheTaskCompletesFirst()
-    {
-        using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
-        var subflow = subflowExecutions.Started();
-        var completed = new TaskCompletionSource();
-
-        var wait = subflow.SuspendedUntil(completed.Task, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(1));
-        completed.SetResult();
-
-        Assert.IsFalse(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.IsNull(timeoutsManager.MinimumTimeout);
-        Assert.AreEqual(1, subflowExecutions.Running);
-    }
-
-    [TestMethod]
     public async Task SuspendedWhile_CompletedTask_KeepsTheCallerRunning()
     {
         using var timeoutsManager = new TimeoutsManager();
@@ -72,21 +35,6 @@ public class SubflowExecutionsTests
 
         subflowExecutions.Release();
         Assert.AreEqual(5, await wait.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.AreEqual(1, subflowExecutions.Running);
-    }
-
-    [TestMethod]
-    public async Task SuspendedUntil_CompletedTask_ReturnsFalse_WithoutRegisteringTheTimeout()
-    {
-        using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
-        var subflow = subflowExecutions.Started();
-        var allSuspended = subflowExecutions.WaitForAllSuspended();
-
-        Assert.IsFalse(await subflow.SuspendedUntil(Task.CompletedTask, new ExecutionScopeId("0"), DateTime.UtcNow.AddHours(-1)));
-
-        Assert.IsNull(timeoutsManager.MinimumTimeout);
-        Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
         Assert.AreEqual(1, subflowExecutions.Running);
     }
 

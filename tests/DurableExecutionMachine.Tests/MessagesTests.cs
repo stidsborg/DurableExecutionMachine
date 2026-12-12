@@ -245,7 +245,27 @@ public class MessagesTests
     }
 
     [TestMethod]
-    public async Task Subscribe_ReceivesMessage_DeliveredAfterTimeoutFired_BeforeTheWaitRunsAgain()
+    public async Task Subscribe_FiredTimeout_IsPartOfMinimumTimeout_UntilTheSubflowRunsAgain()
+    {
+        var (timeoutsManager, subflowExecutions, _, messages) = NewMessages();
+        var messageId = new ExecutionScopeId("0");
+        var timeout = DateTime.UtcNow.AddMinutes(-1);
+        subflowExecutions.RequestSuspension();
+
+        var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout);
+        timeoutsManager.NotifyExpiredTimeouts();
+
+        Assert.IsFalse(subscription.IsCompleted, "the timeout fired, but the subflow is held by the suspension");
+        Assert.AreEqual(timeout, timeoutsManager.MinimumTimeout);
+
+        subflowExecutions.Release();
+        Assert.IsNull(await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsNull(timeoutsManager.MinimumTimeout);
+        Assert.AreEqual(1, subflowExecutions.Running);
+    }
+
+    [TestMethod]
+    public async Task Subscribe_ReturnsNull_WhenTimeoutFired_BeforeAMessageIsDelivered_AndLeavesTheMessageInTheInbox()
     {
         var (timeoutsManager, subflowExecutions, states, messages) = NewMessages();
         var messageId = new ExecutionScopeId("0");
@@ -256,9 +276,10 @@ public class MessagesTests
         _ = messages.Deliver("hello", idempotencyKey: null);
         subflowExecutions.Release();
 
-        Assert.AreEqual("hello", await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsNull(await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
         var stored = States.DeserializeToDictionary(states.GetBytes());
-        Assert.AreEqual("hello", stored[messageId]);
+        Assert.IsNull(stored[messageId]);
+        Assert.AreEqual("hello", stored[new ExecutionScopeId("-1.0.0")]);
     }
 
     private static (TimeoutsManager, SubflowExecutions, States, Messages) NewMessages()

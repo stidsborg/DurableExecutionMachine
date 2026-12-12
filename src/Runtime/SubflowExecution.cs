@@ -87,7 +87,7 @@ public class SubflowExecution
     }
 
     // ends a wait begun with MarkWaiting: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
-    private async Task ResumeAfterWait(ExecutionScopeId? timeoutId = null)
+    private async Task ResumeAfterWait()
     {
         Task released;
         lock (_lock)
@@ -98,20 +98,14 @@ public class SubflowExecution
             if (!_suspensionBarrier.IsRequested || _currentStatus == Executing)
             {
                 MarkExecuting();
-                // removed together with counting the subflow as running, so a fired timeout counts until then
-                if (timeoutId != null)
-                    _timeoutsManager.CancelTimeout(timeoutId);
                 return;
             }
 
             released = _suspensionBarrier.Released();
         }
 
-        // the release that completes this has handed the subflow over (see SubflowExecutions.Release), so it runs even if a suspension is requested again first.
-        // it counted as running from the release, before its fired timeout is removed here
+        // the release that completes this has handed the subflow over (see SubflowExecutions.Release), so it runs even if a suspension is requested again first
         await released;
-        if (timeoutId != null)
-            _timeoutsManager.CancelTimeout(timeoutId);
     }
 
     // for a running subflow, i.e. one that is Executing. returns with the subflow Executing: either no suspension was requested, or it was held and then released
@@ -177,48 +171,6 @@ public class SubflowExecution
         finally
         {
             await ResumeAfterWait();
-        }
-    }
-
-    // as SuspendedWhile, but also completes when the timeout fires. returns true if the timeout fired before the task completed.
-    // the timeout is registered when the caller counts as suspended and removed when it is running again.
-    // as for SuspendedWhile, a task that has already completed is no wait, and its timeout is never registered
-    internal async Task<bool> SuspendedUntil(Task task, ExecutionScopeId timeoutId, DateTime timeout)
-    {
-        if (task.IsCompleted)
-        {
-            await SuspendIfNeeded();
-            await task;
-            return false;
-        }
-
-        var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_lock)
-        {
-            // the subflow is ready as soon as the timeout fires. a timeout that fires once the wait is over finds timedOut completed,
-            // so it cannot mark the subflow's next wait ready
-            _timeoutsManager.RegisterTimeout(timeoutId, timeout, () =>
-            {
-                lock (_lock)
-                    if (timedOut.TrySetResult())
-                        MarkReady();
-            });
-            MarkWaiting();
-        }
-
-        try
-        {
-            // the task wins if both have completed
-            var first = await Task.WhenAny(task, timedOut.Task);
-            if (first == task)
-                await task; // rethrows if the task failed or was cancelled
-
-            return first != task;
-        }
-        finally
-        {
-            timedOut.TrySetResult();
-            await ResumeAfterWait(timeoutId);
         }
     }
 
