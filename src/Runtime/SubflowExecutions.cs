@@ -51,7 +51,7 @@ public class SubflowExecutions
             if (!_executions.Remove(execution.Id))
                 throw new InvalidOperationException($"Subflow '{execution.Id}' is not in scope");
 
-        CompleteIfAllSuspended();
+        SignalIfAllSuspended();
     }
 
     // the subflows in scope
@@ -103,14 +103,14 @@ public class SubflowExecutions
     // for a subflow that has stopped running by changing its own status, i.e. to Waiting (see SubflowExecution.MarkWaiting),
     // or that has completed. stopping only lowers Running, so checking after the status change cannot miss the moment none are running.
     // a subflow calls MarkWaiting with the lock held, so this takes the lock again, which is fine as the lock is reentrant
-    internal void CompleteIfAllSuspended()
+    internal void SignalIfAllSuspended()
     {
         lock (Lock)
-            CompleteIfAllSuspendedWhileLocked();
+            SignalIfAllSuspendedWhileLocked();
     }
 
     // Running takes the lock again, which is fine as the lock is reentrant
-    private void CompleteIfAllSuspendedWhileLocked()
+    private void SignalIfAllSuspendedWhileLocked()
     {
         if (Running == 0)
         {
@@ -126,7 +126,7 @@ public class SubflowExecutions
         lock (Lock)
         {
             _suspensionBarrier.Request();
-            CompleteIfAllSuspendedWhileLocked();
+            SignalIfAllSuspendedWhileLocked();
         }
     }
 

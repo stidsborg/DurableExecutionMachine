@@ -34,13 +34,13 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is at a wait. it no longer counts as running, which may complete a suspension
+    // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended
     public void MarkWaiting()
     {
         lock (_lock)
             _currentStatus = Waiting;
 
-        _subflowExecutions.CompleteIfAllSuspended();
+        _subflowExecutions.SignalIfAllSuspended();
     }
 
     // the subflow runs again after a wait
