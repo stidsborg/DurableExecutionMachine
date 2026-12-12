@@ -5,20 +5,21 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecution
 {
     private SubflowExecutionStatus _currentStatus;
-    // the SubflowExecutions the subflow is in: it counts the subflow and says whether a suspension is requested
+    // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
     private readonly SyncBarrier _syncBarrier;
+    // shared by all the subflows of the state machine: a held subflow waits for the suspension to be lifted
+    private readonly SuspensionBarrier _suspensionBarrier;
     private readonly TimeoutsManager _timeoutsManager;
     // the lock of the SubflowExecutions the subflow is in, shared by all its subflows
     private readonly Lock _lock;
-    // non-null while a suspension holds the subflow, and completed when a release hands it over
-    private TaskCompletionSource? _released;
 
-    internal SubflowExecution(SubflowExecutions subflowExecutions, SyncBarrier syncBarrier, TimeoutsManager timeoutsManager)
+    internal SubflowExecution(SubflowExecutions subflowExecutions, SyncBarrier syncBarrier, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
     {
         _subflowExecutions = subflowExecutions;
         _lock = subflowExecutions.Lock;
         _syncBarrier = syncBarrier;
+        _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
     }
 
@@ -65,21 +66,15 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is Ready and a suspension holds it: the returned task completes when a release hands it over (see HandOver).
-    // called with the lock held
-    private Task Held()
-    {
-        _released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        return _released.Task;
-    }
+    // the subflow is Ready and a suspension holds it: the returned task completes when the suspension is lifted,
+    // by which time the release has handed the subflow over (see HandOver). called with the lock held
+    private Task Held() => _suspensionBarrier.Released();
 
-    // a release hands the Ready subflow over: it runs, and a held subflow continues. it runs to its next wait,
-    // even if a suspension is requested again before its continuation runs. called by SubflowExecutions.Release with the lock held
+    // a release hands the Ready subflow over before it lifts the suspension: it runs, and a held subflow continues once the suspension is lifted.
+    // it runs to its next wait, even if a suspension is requested again before its continuation runs. called by SubflowExecutions.Release with the lock held
     internal void HandOver()
     {
         MarkExecuting();
-        _released?.SetResult();
-        _released = null;
     }
 
     public Task Wait(Func<bool> condition)
@@ -110,7 +105,7 @@ public class SubflowExecution
             // the wait is over, so the subflow is ready, but held while a suspension is requested.
             // a subflow that a release has already handed over is Executing, which MarkReady leaves as it is, and it is not held again
             MarkReady();
-            if (!_subflowExecutions.IsSuspensionRequested || _currentStatus == Executing)
+            if (!_suspensionBarrier.IsRequested || _currentStatus == Executing)
             {
                 MarkExecuting();
                 // removed together with counting the subflow as running, so a fired timeout counts until then
@@ -134,7 +129,7 @@ public class SubflowExecution
     {
         lock (_lock)
         {
-            if (!_subflowExecutions.IsSuspensionRequested)
+            if (!_suspensionBarrier.IsRequested)
             {
                 // decided not held, and running, in one step: a suspension requested from now on counts this subflow as running
                 MarkExecuting();
