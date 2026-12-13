@@ -100,8 +100,6 @@ internal class Messages
                     // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
                     subflow.MarkReady(expectedVersion: version);
                     tcs.SetResult(null);
-                    // removed once the subflow is ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
-                    _timeoutsManager.CancelTimeout(timeoutId);
                 }
             });
 
@@ -127,7 +125,7 @@ internal class Messages
         }
         finally
         {
-            // a fired timeout removes itself, and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
+            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts), and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
             _timeoutsManager.CancelTimeout(timeoutId);
         }
     }

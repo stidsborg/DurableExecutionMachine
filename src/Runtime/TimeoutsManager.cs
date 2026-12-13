@@ -11,7 +11,7 @@ internal class TimeoutsManager : IDisposable
     private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    // a fired timeout stays registered until it is cancelled, which its callback does once the subflow is ready, so it counts in MinimumTimeout until then, but it does not fire again
+    // a fired timeout stays registered until its callback has run, which marks the subflow ready, so it counts in MinimumTimeout until then, but it does not fire again
     private record RegisteredTimeout(DateTime Timeout, Action Callback)
     {
         public bool Fired { get; set; }
@@ -39,26 +39,32 @@ internal class TimeoutsManager : IDisposable
     public void NotifyExpiredTimeouts()
     {
         var now = DateTime.UtcNow;
-        List<RegisteredTimeout> expired;
+        List<(ExecutionScopeId Id, RegisteredTimeout Timeout)> expired;
         lock (_lock)
         {
             if (_disposed)
                 return;
             
-            expired = new List<RegisteredTimeout>();
-            foreach (var registeredTimeout in _timeouts.Values)
+            expired = new List<(ExecutionScopeId, RegisteredTimeout)>();
+            foreach (var (id, registeredTimeout) in _timeouts)
                 if (!registeredTimeout.Fired && registeredTimeout.Timeout <= now)
                 {
-                    // the waiter removes its timeout once it is running again
                     registeredTimeout.Fired = true;
-                    expired.Add(registeredTimeout);
+                    expired.Add((id, registeredTimeout));
                 }
 
             ScheduleNextWakeUp();
         }
 
-        foreach (var registeredTimeout in expired)
+        foreach (var (_, registeredTimeout) in expired)
             registeredTimeout.Callback();
+
+        // removed once its callback has marked the subflow ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
+        lock (_lock)
+            foreach (var (id, registeredTimeout) in expired)
+                // unless it was cancelled meanwhile, and another timeout registered under its id
+                if (_timeouts.TryGetValue(id, out var current) && ReferenceEquals(current, registeredTimeout))
+                    _timeouts.Remove(id);
     }
     
     public void CancelTimeout(ExecutionScopeId id)

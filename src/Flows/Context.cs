@@ -98,8 +98,6 @@ public class Context
             // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
             subflow.MarkReady(expectedVersion: version);
             tcs.TrySetResult();
-            // removed once the subflow is ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
-            _states.TimeoutsManager.CancelTimeout(timeoutId);
         });
         try
         {
@@ -107,7 +105,7 @@ public class Context
         }
         finally
         {
-            // a fired timeout has removed itself. this removes it when the wait was cancelled
+            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts). this removes it when the wait was cancelled
             _states.TimeoutsManager.CancelTimeout(timeoutId);
         }
     }

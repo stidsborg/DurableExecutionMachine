@@ -11,19 +11,22 @@ public class TimeoutsManagerTests
         using var timeoutsManager = new TimeoutsManager();
         var timeout = DateTime.UtcNow.AddMinutes(-1);
         var fired = 0;
-        var firedOnce = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        DateTime? minimumTimeoutInCallback = null;
 
         timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), timeout, callback: () =>
         {
             Interlocked.Increment(ref fired);
-            firedOnce.TrySetResult();
+            minimumTimeoutInCallback = timeoutsManager.MinimumTimeout;
+            timeoutsManager.NotifyExpiredTimeouts();
         });
-        await firedOnce.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (timeoutsManager.MinimumTimeout is not null && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
 
-        timeoutsManager.NotifyExpiredTimeouts();
         timeoutsManager.NotifyExpiredTimeouts();
 
         Assert.AreEqual(1, fired);
-        Assert.AreEqual(timeout, timeoutsManager.MinimumTimeout, "the fired timeout stays registered until its waiter cancels it");
+        Assert.AreEqual(timeout, minimumTimeoutInCallback, "the fired timeout stays registered while its callback runs");
+        Assert.IsNull(timeoutsManager.MinimumTimeout, "the fired timeout is removed once its callback has run");
     }
 }
