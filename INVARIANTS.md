@@ -42,8 +42,8 @@ never matches a later one.
 ## A waker's other side effects rely on ids that are never reused
 
 The version guards only the status change. A late waker still runs the rest of its callback. Completing the wait's
-task again does nothing (`TrySetResult`, `TrySetException`), but `TimeoutsManager.CancelTimeout(timeoutId)` runs as well,
-both in the timeout callbacks and in the waits' `finally` blocks.
+task again does nothing (`TrySetResult`, `TrySetException`), but the wait's `finally` block still calls
+`TimeoutsManager.CancelTimeout(timeoutId)`, which removes whatever timeout is registered under that id.
 
 This is safe only because the ids from `Scope.GetNextId()` are never reused within a machine. A loop scope that reuses
 ids across iterations must revisit this, as a late callback from one iteration could cancel the next iteration's timeout.
