@@ -245,18 +245,24 @@ public class MessagesTests
     }
 
     [TestMethod]
-    public async Task Subscribe_FiredTimeout_IsPartOfMinimumTimeout_UntilTheSubflowRunsAgain()
+    public async Task Subscribe_FiredTimeout_RemovesItself_OnceTheSubflowIsReady()
     {
-        var (timeoutsManager, subflowExecutions, _, messages) = NewMessages();
+        var (timeoutsManager, subflowExecutions, states, messages) = NewMessages();
         var messageId = new ExecutionScopeId("0");
         var timeout = DateTime.UtcNow.AddMinutes(-1);
         subflowExecutions.RequestSuspension();
 
         var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout);
         timeoutsManager.NotifyExpiredTimeouts();
+        // the timer may have fired the timeout first, in which case its callback may still be running
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (timeoutsManager.MinimumTimeout is not null && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
 
+        Assert.IsNull(timeoutsManager.MinimumTimeout);
         Assert.IsFalse(subscription.IsCompleted, "the timeout fired, but the subflow is held by the suspension");
-        Assert.AreEqual(timeout, timeoutsManager.MinimumTimeout);
+        Assert.AreEqual(1, subflowExecutions.Count(status => status == SubflowExecutionStatus.Ready));
+        Assert.IsTrue(states.Serialize().ResumeAt <= DateTime.UtcNow, "the ready subflow, not the timeout, tells the host to resume now");
 
         subflowExecutions.Release();
         Assert.IsNull(await subscription.WaitAsync(TimeSpan.FromSeconds(5)));

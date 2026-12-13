@@ -11,7 +11,7 @@ internal class TimeoutsManager : IDisposable
     private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    // a fired timeout stays registered until its waiter cancels it, so it counts in MinimumTimeout, but it does not fire again
+    // a fired timeout stays registered until it is cancelled, which its callback does once the subflow is ready, so it counts in MinimumTimeout until then, but it does not fire again
     private record RegisteredTimeout(DateTime Timeout, Action Callback)
     {
         public bool Fired { get; set; }
