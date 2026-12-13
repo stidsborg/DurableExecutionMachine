@@ -88,7 +88,8 @@ internal class Messages
 
         // registered after delivering, so a message already in the inbox wins over a timeout that is already due
         if (timeoutAt is not null)
-            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, () =>
+            // the timeouts manager marks the subflow ready before it calls back
+            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, subflow, version, () =>
             {
                 lock (_lock)
                 {
@@ -97,8 +98,6 @@ internal class Messages
                         return;
 
                     _states.SetNull(messageId, removeDescendants: false);
-                    // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
-                    subflow.MarkReady(expectedVersion: version);
                     tcs.SetResult(null);
                 }
             });
@@ -125,7 +124,7 @@ internal class Messages
         }
         finally
         {
-            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts), and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
+            // a fired timeout is removed when it fires (see TimeoutsManager.NotifyExpiredTimeouts), and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
             _timeoutsManager.CancelTimeout(timeoutId);
         }
     }
