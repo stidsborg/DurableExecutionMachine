@@ -72,8 +72,8 @@ public static class Setup
 
     private static async Task Sync(StateMachine<Flow, int, string> stm, FileStore store)
     {
-        var (states, minimumTimeout) = stm.StartSync();
-        await store.Save(states, minimumTimeout);
+        var (states, resumeAt) = stm.StartSync();
+        await store.Save(states, resumeAt);
         stm.CompleteSync();
     }
 }

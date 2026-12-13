@@ -195,7 +195,12 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     public SerializedStateMachine Serialize()
     {
         lock (_lock)
-            return new SerializedStateMachine(GetBytes(), TimeoutsManager.MinimumTimeout);
+        {
+            // read before the statuses: a fired timeout is removed only after its subflow is marked ready, so the two together miss neither
+            var minimumTimeout = TimeoutsManager.MinimumTimeout;
+            var anyReady = SubflowExecutions.Count(status => status == SubflowExecutionStatus.Ready) > 0;
+            return new SerializedStateMachine(GetBytes(), ResumeAt: anyReady ? DateTime.UtcNow : minimumTimeout);
+        }
     }
 
     public Task WaitForNextFlush() => _syncBarrier.NextSync();

@@ -7,5 +7,5 @@ public class FileStore(string filePath)
 {
     public byte[]? Bytes => File.Exists(filePath) ? File.ReadAllBytes(filePath) : null;
 
-    public Task Save(byte[] bytes, DateTime? minimumTimeout) => File.WriteAllBytesAsync(filePath, bytes);
+    public Task Save(byte[] bytes, DateTime? resumeAt) => File.WriteAllBytesAsync(filePath, bytes);
 }
