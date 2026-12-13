@@ -85,24 +85,12 @@ public class Context
 
         var subflow = _subflowExecutions.Current;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var cancellation = cancellationToken.Register(() =>
-        {
-            lock (_subflowExecutions.Lock)
-                tcs.TrySetException(new OperationCanceledException(cancellationToken));
-        });
+        await using var cancellation = cancellationToken.Register(() => tcs.TrySetException(new OperationCanceledException(cancellationToken)));
         _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () =>
         {
-            lock (_subflowExecutions.Lock)
-            {
-                // the wait is resolved by whoever completes it first: this timeout or a cancellation.
-                // once it is resolved the subflow may be at a later wait, which this timeout must not mark ready
-                if (tcs.Task.IsCompleted)
-                    return;
-
-                // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
-                subflow.MarkReady();
-                tcs.SetResult();
-            }
+            // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
+            subflow.MarkReady();
+            tcs.TrySetResult();
         });
         try
         {
