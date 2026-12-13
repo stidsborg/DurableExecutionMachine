@@ -88,9 +88,9 @@ public class SubflowExecution
     {
         lock (_lock)
         {
-            if (expectedVersion is { } version)
+            if (expectedVersion.HasValue)
             {
-                if (version != _version)
+                if (expectedVersion.Value != _version)
                     return;
 
                 _version++;
