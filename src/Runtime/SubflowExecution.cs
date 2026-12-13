@@ -217,21 +217,6 @@ public class SubflowExecution
         }
     }
 
-    // with version, as for SuspendedWhile
-    internal async Task SuspendUntil(Task task, long? version = null)
-    {
-        MarkWaiting(expectedVersion: version);
-        try
-        {
-            await task; // rethrows if the task failed or was cancelled
-        }
-        finally
-        {
-            // Executing from here on (see ResumeAfterWait), also when the task failed, so the subflow counts as running while the exception unwinds
-            await ResumeAfterWait();
-        }
-    }
-
     // requests a sync and waits until the host has persisted one that contains every state written before this call.
     // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes
     public async Task WaitForSync()

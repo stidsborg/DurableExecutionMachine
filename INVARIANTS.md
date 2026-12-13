@@ -15,7 +15,7 @@ A waker is a callback that resolves a wait: a message delivery, a timeout or a c
 
 1. Read the subflow's `Version` while it is Executing, before any waker is set up.
 2. Set up the wakers. Each one keeps that version.
-3. Wait through `SuspendedWhile` or `SuspendUntil`, passing the version.
+3. Wait through `SuspendedWhile`, passing the version.
 
 Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. For a timeout,
 `TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. This gives:
