@@ -12,7 +12,12 @@ internal class TimeoutsManager : IDisposable
     private record RegisteredTimeout(DateTime Timeout, Action Callback);
 
     public TimeoutsManager()
-        => _timer = new Timer(_ => NotifyExpiredTimeouts(), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        => _timer = new Timer(
+            _ => NotifyExpiredTimeouts(),
+            state: null, 
+            dueTime: Timeout.InfiniteTimeSpan, 
+            period: Timeout.InfiniteTimeSpan
+        );
 
     public DateTime? MinimumTimeout
     {
