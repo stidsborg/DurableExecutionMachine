@@ -55,3 +55,12 @@ subscription or timeout.
 `States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
 `TimeoutsManager` marks a fired timeout's subflow Ready and removes the timeout in one step under its lock, and
 `Serialize` reads the timeouts before the statuses, so a snapshot sees the timeout, the Ready subflow, or both.
+
+## A stored result takes precedence over cancellation
+
+Every durable step looks up its stored result before it looks at its cancellation token: `Capture` reads its state
+before it runs `work`, and `WaitForMessage` returns a stored message before it subscribes. On replay of a
+`Context.WhenAny` the losers' token is cancelled from the start, so this order is what makes them replay exactly as far
+as they got in the original run and stop at their first wait without a stored result, where the original run would
+have stopped them too. A step that checked the token first would throw at a wait the loser had already passed, and the
+replay would take a different path.
