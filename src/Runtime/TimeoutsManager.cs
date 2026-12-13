@@ -7,9 +7,15 @@ internal class TimeoutsManager : IDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<ExecutionScopeId, RegisteredTimeout> _timeouts = new();
     private readonly Timer _timer;
+    // the timeout the timer is set for: the earliest one that has not fired, or null when the timer is stopped
+    private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    private record RegisteredTimeout(DateTime Timeout, Action Callback);
+    // a fired timeout stays registered until its waiter cancels it, so it counts in MinimumTimeout, but it does not fire again
+    private record RegisteredTimeout(DateTime Timeout, Action Callback)
+    {
+        public bool Fired { get; set; }
+    }
 
     public TimeoutsManager()
         => _timer = new Timer(
@@ -41,12 +47,14 @@ internal class TimeoutsManager : IDisposable
             
             expired = new List<RegisteredTimeout>();
             foreach (var registeredTimeout in _timeouts.Values)
-                if (registeredTimeout.Timeout <= now)
+                if (!registeredTimeout.Fired && registeredTimeout.Timeout <= now)
+                {
                     // the waiter removes its timeout once it is running again
+                    registeredTimeout.Fired = true;
                     expired.Add(registeredTimeout);
+                }
 
-            if (MinimumTimeout is { } nextTimeout)
-                ScheduleWakeUp(nextTimeout);
+            ScheduleNextWakeUp();
         }
 
         foreach (var registeredTimeout in expired)
@@ -56,25 +64,38 @@ internal class TimeoutsManager : IDisposable
     public void CancelTimeout(ExecutionScopeId id)
     {
         lock (_lock)
-            _timeouts.Remove(id);
+        {
+            // the timer is moved only when it is set for the removed timeout, so most cancellations do not look at the other timeouts
+            if (_timeouts.Remove(id, out var removed) && !removed.Fired && removed.Timeout == _nextWakeUp)
+                ScheduleNextWakeUp();
+        }
     }
     
     public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, Action callback)
     {
         lock (_lock)
         {
-            if (!MinimumTimeout.HasValue || timeout < MinimumTimeout.Value)
+            if (_nextWakeUp is null || timeout < _nextWakeUp)
                 ScheduleWakeUp(timeout);
 
             _timeouts[id] = new RegisteredTimeout(timeout, callback);
         }
     }
 
-    private void ScheduleWakeUp(DateTime timeout)
+    private void ScheduleNextWakeUp()
+        => ScheduleWakeUp(_timeouts.Values.Where(t => !t.Fired).Min(t => (DateTime?) t.Timeout));
+
+    // null stops the timer
+    private void ScheduleWakeUp(DateTime? timeout)
     {
-        var delay = (timeout - DateTime.UtcNow)
-            .ZeroIfNegative()
-            .CapAtOneDay();
+        // the timer is disposed, and changing it would throw
+        if (_disposed)
+            return;
+        
+        _nextWakeUp = timeout;
+        var delay = timeout is { } wakeUpAt
+            ? (wakeUpAt - DateTime.UtcNow).ZeroIfNegative().CapAtOneDay()
+            : Timeout.InfiniteTimeSpan;
         
         _timer.Change(dueTime: delay, period: Timeout.InfiniteTimeSpan);
     }
