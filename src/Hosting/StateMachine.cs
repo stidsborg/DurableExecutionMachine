@@ -50,7 +50,8 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         get
         {
-            if (_flowTask is { IsCompleted: true })
+            // completed once the root subflow is gone: it signals quiescence when it is removed, which is before the flow's task completes
+            if (_flowTask is { } flowTask && (flowTask.IsCompleted || _subflowExecutions.Total == 0))
                 return StateMachineStatus.Completed;
 
             return _subflowExecutions.AllSuspended ? StateMachineStatus.Quiescent : StateMachineStatus.Running;
