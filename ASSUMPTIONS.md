@@ -32,6 +32,17 @@ means (e.g. `Task.WhenAll` over helpers that share the context) makes their ids 
 Changing a flow's code — e.g. inserting a `Capture` before an existing one — shifts the ids of later calls and
 breaks replay of executions that are already in flight. This is a known and accepted limitation.
 
+## A subflow waits for one thing at a time
+
+Flow code must await each `Context.Message` and `Context.Delay` before it starts the next one in the same subflow.
+Waiting for several at once, e.g. `Task.WhenAll` or `Task.WhenAny` over them, is really several logical threads, so it
+must go through `Context.WhenAll` or `Context.WhenAny`, which run each child in a subflow of its own.
+
+A subflow has one status, which tracks one wait (see [INVARIANTS.md](INVARIANTS.md)). With two waits outstanding, the
+first to end makes the subflow count as running, although it is still waiting for the other one, and the other one's
+wake-up is ignored. The machine then does not become quiescent, so the host cannot suspend it, until the other wait
+ends as well.
+
 ## A scope must not complete while anything started inside it is still running
 
 A `Capture`, a `Parallel` or the flow itself must not complete while a `Parallel` subflow, a `Context.Message` or a
@@ -44,8 +55,9 @@ descendants have already been removed.
 
 Only `Context.WhenAny` cancels waits: it cancels the children that lose and waits for them to finish. A wait abandoned
 any other way stays subscribed and takes the next matching message, so a later `Context.Message` never sees it. An
-abandoned wait also stays counted as suspended: the machine can then report all subflows as suspended while the flow
-is running, and a sync after the flow has completed never returns.
+abandoned wait is also a second wait in its subflow (see above): when it ends, it makes the subflow count as running,
+even if the subflow is waiting for something else by then, and the machine does not become quiescent until that wait
+ends as well.
 
 `Task.WhenAny` over `Context.Message` or `Context.Delay` calls breaks this rule, as the losing wait is never awaited
 again. Use `Context.WhenAny` instead. To wait for a message or a deadline, `Context.Message`'s `timeout` parameter is
