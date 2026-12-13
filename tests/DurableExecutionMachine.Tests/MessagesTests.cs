@@ -249,12 +249,12 @@ public class MessagesTests
     {
         var (timeoutsManager, subflowExecutions, states, messages) = NewMessages();
         var messageId = new ExecutionScopeId("0");
-        var timeout = DateTime.UtcNow.AddMinutes(-1);
+        // due shortly after the subflow is waiting: a timeout that fires before then keeps the subflow running, so no suspension holds it
+        var timeout = DateTime.UtcNow.AddMilliseconds(200);
         subflowExecutions.RequestSuspension();
 
         var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout);
-        timeoutsManager.NotifyExpiredTimeouts();
-        // the timer may have fired the timeout first, in which case its callback may still be running
+        Assert.AreEqual(SubflowExecutionStatus.Waiting, subflowExecutions.GetStatuses().Values.Single());
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (timeoutsManager.MinimumTimeout is not null && DateTime.UtcNow < deadline)
             await Task.Delay(10);
