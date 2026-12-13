@@ -61,10 +61,8 @@ internal class TimeoutsManager : IDisposable
 
         // removed once its callback has marked the subflow ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
         lock (_lock)
-            foreach (var (id, registeredTimeout) in expired)
-                // unless it was cancelled meanwhile, and another timeout registered under its id
-                if (_timeouts.TryGetValue(id, out var current) && ReferenceEquals(current, registeredTimeout))
-                    _timeouts.Remove(id);
+            foreach (var (id, _) in expired)
+                _timeouts.Remove(id);
     }
     
     public void CancelTimeout(ExecutionScopeId id)
