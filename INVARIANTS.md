@@ -1,0 +1,55 @@
+# Invariants
+
+Properties the runtime keeps, and the rules its own code must follow to keep them.
+[ASSUMPTIONS.md](ASSUMPTIONS.md) lists what the machine requires of flow code; this lists what a change to the runtime must not break.
+
+## A subflow is a logical thread with at most one outstanding wait
+
+A `SubflowExecution` has one status, and that status describes one wait at a time. Work that waits for several things
+at once runs in several subflows: `Context.WhenAll` and `Context.WhenAny` run each child in a subflow of its own.
+The rules below rely on this; flow code that breaks it is covered in ASSUMPTIONS.md.
+
+## A wait's wakers mark the subflow Ready before they complete the wait
+
+A waker is a callback that resolves a wait: a message delivery, a timeout or a cancellation. A wait is set up in this order:
+
+1. Read the subflow's `Version` while it is Executing, before any waker is set up.
+2. Set up the wakers. Each one keeps that version.
+3. Wait through `SuspendedWhile` or `SuspendUntil`, passing the version.
+
+Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. This gives:
+
+- The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
+  treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
+- Only the first waker applies: its `MarkReady` moves the version on, so the other wakers' calls change nothing.
+- A waker that comes before the subflow is Waiting leaves it Executing, and as the version has moved on, the wait's
+  `MarkWaiting` changes nothing either. The subflow keeps running and is not held by a suspension. If this keeps
+  happening, a suspension could wait a long time for the subflow; that is accepted as an edge case.
+- A late waker changes nothing. The wait resumes only once a waker has completed its task, so the version has moved on
+  before the subflow can set up its next wait. Removing a waker does not stop a call that is already under way
+  (`TimeoutsManager` calls fired timeouts outside its lock), which is why this matters.
+
+Known gap: the join of `Context.WhenAll` and `Context.WhenAny` does not follow this rule yet. The parent waits without
+a version, and the last child to complete does not mark the parent Ready, so the machine can look quiescent for a
+moment while the parent is about to run.
+
+## The version only moves forward
+
+`Version` goes up when a waker resolves the wait (`MarkReady` with the current version) and when the subflow runs again
+after a wait (`MarkExecuting` on a subflow that is not Executing). It never goes down, so a version kept for one wait
+never matches a later one.
+
+## A waker's other side effects rely on ids that are never reused
+
+The version guards only the status change. A late waker still runs the rest of its callback. Completing the wait's
+task again does nothing (`TrySetResult`, `TrySetException`), but `TimeoutsManager.CancelTimeout(timeoutId)` runs as well,
+both in the timeout callbacks and in the waits' `finally` blocks.
+
+This is safe only because the ids from `Scope.GetNextId()` are never reused within a machine. A loop scope that reuses
+ids across iterations must revisit this, as a late callback from one iteration could cancel the next iteration's timeout.
+
+## A snapshot never misses a wake-up that is due
+
+`States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
+A fired timeout stays registered until its subflow is Ready, and `Serialize` reads the timeouts before the statuses,
+so a snapshot sees the timeout, the Ready subflow, or both.
