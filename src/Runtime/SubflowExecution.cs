@@ -5,6 +5,8 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecution
 {
     private SubflowExecutionStatus _currentStatus;
+    // see Version
+    private long _version;
     // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
     private readonly SyncBarrier _syncBarrier;
@@ -34,26 +36,57 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended
-    public void MarkWaiting()
+    // changes each time the subflow runs again after a wait (see MarkExecuting), so it names the stretch the subflow runs
+    // together with the wait that ends it. a waker set up during that stretch passes it to a mark method as expectedVersion,
+    // so its change no longer applies once the subflow runs again
+    public long Version
+    {
+        get
+        {
+            lock (_lock)
+                return _version;
+        }
+    }
+
+    // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended.
+    // with expectedVersion, nothing changes unless it is the current Version
+    public void MarkWaiting(long? expectedVersion = null)
     {
         lock (_lock)
+        {
+            if (expectedVersion is { } version && version != _version)
+                return;
+
             _currentStatus = Waiting;
+        }
 
         _subflowExecutions.SignalIfAllSuspended();
     }
 
-    // the subflow runs again after a wait
-    public void MarkExecuting()
-    {
-        lock (_lock)
-            _currentStatus = Executing;
-    }
-
-    public void MarkReady()
+    // the subflow runs again after a wait, which starts a new Version.
+    // with expectedVersion, nothing changes unless it is the current Version
+    public void MarkExecuting(long? expectedVersion = null)
     {
         lock (_lock)
         {
+            if (expectedVersion is { } version && version != _version)
+                return;
+
+            if (_currentStatus != Executing)
+                _version++;
+
+            _currentStatus = Executing;
+        }
+    }
+
+    // with expectedVersion, nothing changes unless it is the current Version
+    public void MarkReady(long? expectedVersion = null)
+    {
+        lock (_lock)
+        {
+            if (expectedVersion is { } version && version != _version)
+                return;
+
             _currentStatus = _currentStatus switch
             {
                 Executing => Executing,

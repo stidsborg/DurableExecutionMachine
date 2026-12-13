@@ -82,4 +82,45 @@ public class SubflowExecutionsTests
         Assert.IsFalse(subflowExecutions.AllSuspended, "the released subflow runs to its next wait before the new suspension completes");
         Assert.AreEqual(5, await wait.WaitAsync(TimeSpan.FromSeconds(5)));
     }
+
+    [TestMethod]
+    public void Version_Changes_OnlyWhenTheSubflowRunsAgainAfterAWait()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflow = subflowExecutions.Started();
+        var version = subflow.Version;
+
+        subflow.MarkWaiting();
+        subflow.MarkReady();
+        Assert.AreEqual(version, subflow.Version, "the wait belongs to the stretch that ends with it");
+
+        subflow.MarkExecuting();
+        Assert.AreEqual(version + 1, subflow.Version);
+
+        subflow.MarkExecuting();
+        Assert.AreEqual(version + 1, subflow.Version, "the subflow was already running");
+    }
+
+    [TestMethod]
+    public void MarkMethods_WithAnEarlierVersion_ChangeNothing()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflow = subflowExecutions.Started();
+        var earlier = subflow.Version;
+        subflow.MarkWaiting();
+        subflow.MarkExecuting();
+        subflow.MarkWaiting();
+
+        subflow.MarkReady(expectedVersion: earlier);
+        Assert.AreEqual(SubflowExecutionStatus.Waiting, subflow.CurrentStatus);
+        subflow.MarkExecuting(expectedVersion: earlier);
+        Assert.AreEqual(SubflowExecutionStatus.Waiting, subflow.CurrentStatus);
+
+        subflow.MarkReady(expectedVersion: subflow.Version);
+        Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
+        subflow.MarkWaiting(expectedVersion: earlier);
+        Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
+    }
 }
