@@ -50,6 +50,17 @@ This is safe only because the ids from `Scope.GetNextId()` are never reused with
 ids across iterations must revisit this, as a late waker from one iteration could remove the next iteration's
 subscription or timeout.
 
+## A message is in exactly one place: the inbox or the wait it was handed to
+
+A delivered message is stored in the inbox scope until a subscription takes it. Moving it stores it at the
+subscription's message id and removes it from the inbox in one `States.Lock`, so every flush or serialization sees it
+in exactly one of the two places. A snapshot with it in neither would lose it; one with it in both would, after a
+restart, put it back in the inbox (`Messages.Initialize`), from where it could be handed to a second wait.
+
+The choice of subscription is made under `Messages`' lock, which also removes the subscription and the inbox entry, so
+two deliveries running at once cannot hand the same message to two waits. A delivery, a timeout and a cancellation each
+remove the subscription under that lock before they write the wait's result, so only one of them writes it.
+
 ## A snapshot never misses a wake-up that is due
 
 `States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
