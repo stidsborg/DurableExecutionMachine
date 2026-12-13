@@ -6,27 +6,31 @@ namespace DurableExecutionMachine.Tests;
 public class TimeoutsManagerTests
 {
     [TestMethod]
-    public async Task FiredTimeout_DoesNotFireAgain_WhileItIsStillRegistered()
+    public async Task FiredTimeout_MarksTheSubflowReady_AndIsRemoved_BeforeItsCallback()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var timeout = DateTime.UtcNow.AddMinutes(-1);
+        var subflow = TestHost.NewStates(timeoutsManager).SubflowExecutions.Started();
+        var version = subflow.Version;
+        subflow.MarkWaiting(expectedVersion: version);
         var fired = 0;
-        DateTime? minimumTimeoutInCallback = null;
+        SubflowExecutionStatus? statusInCallback = null;
+        DateTime? minimumTimeoutInCallback = DateTime.MaxValue;
 
-        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), timeout, callback: () =>
+        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), DateTime.UtcNow.AddMinutes(-1), subflow, version, callback: () =>
         {
-            Interlocked.Increment(ref fired);
+            statusInCallback = subflow.CurrentStatus;
             minimumTimeoutInCallback = timeoutsManager.MinimumTimeout;
             timeoutsManager.NotifyExpiredTimeouts();
+            Interlocked.Increment(ref fired);
         });
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (timeoutsManager.MinimumTimeout is not null && DateTime.UtcNow < deadline)
+        while (Volatile.Read(ref fired) == 0 && DateTime.UtcNow < deadline)
             await Task.Delay(10);
 
         timeoutsManager.NotifyExpiredTimeouts();
 
         Assert.AreEqual(1, fired);
-        Assert.AreEqual(timeout, minimumTimeoutInCallback, "the fired timeout stays registered while its callback runs");
-        Assert.IsNull(timeoutsManager.MinimumTimeout, "the fired timeout is removed once its callback has run");
+        Assert.AreEqual(SubflowExecutionStatus.Ready, statusInCallback, "the subflow is ready before the callback runs");
+        Assert.IsNull(minimumTimeoutInCallback, "the fired timeout is removed before the callback runs");
     }
 }

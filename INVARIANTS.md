@@ -17,7 +17,8 @@ A waker is a callback that resolves a wait: a message delivery, a timeout or a c
 2. Set up the wakers. Each one keeps that version.
 3. Wait through `SuspendedWhile` or `SuspendUntil`, passing the version.
 
-Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. This gives:
+Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. For a timeout,
+`TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
@@ -27,7 +28,7 @@ Each waker calls `MarkReady(expectedVersion: version)` before it completes the w
   happening, a suspension could wait a long time for the subflow; that is accepted as an edge case.
 - A late waker changes nothing. The wait resumes only once a waker has completed its task, so the version has moved on
   before the subflow can set up its next wait. Removing a waker does not stop a call that is already under way
-  (`TimeoutsManager` calls fired timeouts outside its lock), which is why this matters.
+  (`TimeoutsManager` calls a fired timeout's callback outside its lock), which is why this matters.
 
 Known gap: the join of `Context.WhenAll` and `Context.WhenAny` does not follow this rule yet. The parent waits without
 a version, and the last child to complete does not mark the parent Ready, so the machine can look quiescent for a
@@ -52,5 +53,5 @@ subscription or timeout.
 ## A snapshot never misses a wake-up that is due
 
 `States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
-A fired timeout stays registered until its subflow is Ready, and `Serialize` reads the timeouts before the statuses,
-so a snapshot sees the timeout, the Ready subflow, or both.
+`TimeoutsManager` marks a fired timeout's subflow Ready and removes the timeout in one step under its lock, and
+`Serialize` reads the timeouts before the statuses, so a snapshot sees the timeout, the Ready subflow, or both.

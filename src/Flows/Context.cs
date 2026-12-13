@@ -93,19 +93,15 @@ public class Context
             subflow.MarkReady(expectedVersion: version);
             tcs.TrySetException(new OperationCanceledException(cancellationToken));
         });
-        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () =>
-        {
-            // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
-            subflow.MarkReady(expectedVersion: version);
-            tcs.TrySetResult();
-        });
+        // the timeouts manager marks the subflow ready before it calls back
+        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, subflow, version, callback: () => tcs.TrySetResult());
         try
         {
             await subflow.SuspendUntil(tcs.Task, version);
         }
         finally
         {
-            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts). this removes it when the wait was cancelled
+            // a fired timeout is removed when it fires (see TimeoutsManager.NotifyExpiredTimeouts). this removes it when the wait was cancelled
             _states.TimeoutsManager.CancelTimeout(timeoutId);
         }
     }

@@ -7,15 +7,12 @@ internal class TimeoutsManager : IDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<ExecutionScopeId, RegisteredTimeout> _timeouts = new();
     private readonly Timer _timer;
-    // the timeout the timer is set for: the earliest one that has not fired, or null when the timer is stopped
+    // the timeout the timer is set for: the earliest registered one, or null when the timer is stopped
     private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    // a fired timeout stays registered until its callback has run, which marks the subflow ready, so it counts in MinimumTimeout until then, but it does not fire again
-    private record RegisteredTimeout(DateTime Timeout, Action Callback)
-    {
-        public bool Fired { get; set; }
-    }
+    // version is the subflow's Version taken before its wakers were set up (see SubflowExecution.Version)
+    private record RegisteredTimeout(DateTime Timeout, SubflowExecution Subflow, long Version, Action Callback);
 
     public TimeoutsManager()
         => _timer = new Timer(
@@ -39,30 +36,28 @@ internal class TimeoutsManager : IDisposable
     public void NotifyExpiredTimeouts()
     {
         var now = DateTime.UtcNow;
-        List<(ExecutionScopeId Id, RegisteredTimeout Timeout)> expired;
+        List<RegisteredTimeout> expired;
         lock (_lock)
         {
             if (_disposed)
                 return;
             
-            expired = new List<(ExecutionScopeId, RegisteredTimeout)>();
-            foreach (var (id, registeredTimeout) in _timeouts)
-                if (!registeredTimeout.Fired && registeredTimeout.Timeout <= now)
+            expired = new List<RegisteredTimeout>();
+            foreach (var (id, registeredTimeout) in _timeouts.ToList())
+                if (registeredTimeout.Timeout <= now)
                 {
-                    registeredTimeout.Fired = true;
-                    expired.Add((id, registeredTimeout));
+                    // ready and removed in one step, so a snapshot sees the timeout or the ready subflow (see States.Serialize).
+                    // ready before the callback completes the wait, so the subflow is never seen waiting with its timeout fired
+                    registeredTimeout.Subflow.MarkReady(expectedVersion: registeredTimeout.Version);
+                    _timeouts.Remove(id);
+                    expired.Add(registeredTimeout);
                 }
 
             ScheduleNextWakeUp();
         }
 
-        foreach (var (_, registeredTimeout) in expired)
+        foreach (var registeredTimeout in expired)
             registeredTimeout.Callback();
-
-        // removed once its callback has marked the subflow ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
-        lock (_lock)
-            foreach (var (id, _) in expired)
-                _timeouts.Remove(id);
     }
     
     public void CancelTimeout(ExecutionScopeId id)
@@ -70,24 +65,25 @@ internal class TimeoutsManager : IDisposable
         lock (_lock)
         {
             // the timer is moved only when it is set for the removed timeout, so most cancellations do not look at the other timeouts
-            if (_timeouts.Remove(id, out var removed) && !removed.Fired && removed.Timeout == _nextWakeUp)
+            if (_timeouts.Remove(id, out var removed) && removed.Timeout == _nextWakeUp)
                 ScheduleNextWakeUp();
         }
     }
     
-    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, Action callback)
+    // when the timeout fires, the subflow is marked ready with expectedVersion: version, and then callback completes the wait
+    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, SubflowExecution subflow, long version, Action callback)
     {
         lock (_lock)
         {
             if (_nextWakeUp is null || timeout < _nextWakeUp)
                 ScheduleWakeUp(timeout);
 
-            _timeouts[id] = new RegisteredTimeout(timeout, callback);
+            _timeouts[id] = new RegisteredTimeout(timeout, subflow, version, callback);
         }
     }
 
     private void ScheduleNextWakeUp()
-        => ScheduleWakeUp(_timeouts.Values.Where(t => !t.Fired).Min(t => (DateTime?) t.Timeout));
+        => ScheduleWakeUp(_timeouts.Values.Min(t => (DateTime?) t.Timeout));
 
     // null stops the timer
     private void ScheduleWakeUp(DateTime? timeout)
