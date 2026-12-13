@@ -105,7 +105,7 @@ public class Context
         }
         finally
         {
-            // removed once the subflow is running again, so a fired timeout counts in MinimumTimeout until then
+            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts). this removes it when the wait was cancelled
             _states.TimeoutsManager.CancelTimeout(timeoutId);
         }
     }

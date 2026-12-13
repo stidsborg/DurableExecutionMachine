@@ -125,7 +125,7 @@ internal class Messages
         }
         finally
         {
-            // removed once the subflow is running again, so a fired timeout counts in MinimumTimeout until then
+            // a fired timeout is removed once its callback has run (see TimeoutsManager.NotifyExpiredTimeouts), and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
             _timeoutsManager.CancelTimeout(timeoutId);
         }
     }
