@@ -329,7 +329,13 @@ public class WhenAnyTests
     private static Context CreateContext(States states, Messages? messages = null)
     {
         var subflowExecutions = states.SubflowExecutions;
-        var ctx = new Context(new ExecutionScope(), states, messages!, subflowExecutions, utcNow: () => DateTime.UtcNow);
+        // Delay waits through Messages, so every context needs one
+        if (messages is null)
+        {
+            messages = new Messages(states, subflowExecutions, states.TimeoutsManager, () => DateTime.UtcNow);
+            messages.Initialize();
+        }
+        var ctx = new Context(new ExecutionScope(), states, messages, subflowExecutions, utcNow: () => DateTime.UtcNow);
         ctx.Scope.SetRoot();
         subflowExecutions.Started();
         return ctx;
