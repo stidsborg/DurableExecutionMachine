@@ -5,6 +5,8 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecution
 {
     private SubflowExecutionStatus _currentStatus;
+    // see Version
+    private long _version;
     // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
     private readonly SyncBarrier _syncBarrier;
@@ -34,26 +36,66 @@ public class SubflowExecution
         }
     }
 
-    // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended
-    public void MarkWaiting()
+    // changes each time the subflow runs again after a wait (see MarkExecuting), so it names the stretch the subflow runs
+    // together with the wait that ends it. a waker set up during that stretch passes it to a mark method as expectedVersion,
+    // so its change no longer applies once the subflow runs again.
+    // it also changes when a waker resolves the wait (see MarkReady), so only the first of a wait's wakers applies,
+    // and the wait's MarkWaiting no longer applies if a waker came first
+    public long Version
+    {
+        get
+        {
+            lock (_lock)
+                return _version;
+        }
+    }
+
+    // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended.
+    // with expectedVersion, nothing changes unless it is the current Version
+    public void MarkWaiting(long? expectedVersion = null)
     {
         lock (_lock)
+        {
+            if (expectedVersion is { } version && version != _version)
+                return;
+
             _currentStatus = Waiting;
+        }
 
         _subflowExecutions.SignalIfAllSuspended();
     }
 
-    // the subflow runs again after a wait
-    public void MarkExecuting()
-    {
-        lock (_lock)
-            _currentStatus = Executing;
-    }
-
-    public void MarkReady()
+    // the subflow runs again after a wait, which starts a new Version.
+    // with expectedVersion, nothing changes unless it is the current Version
+    public void MarkExecuting(long? expectedVersion = null)
     {
         lock (_lock)
         {
+            if (expectedVersion is { } version && version != _version)
+                return;
+
+            if (_currentStatus != Executing)
+                _version++;
+
+            _currentStatus = Executing;
+        }
+    }
+
+    // with expectedVersion, nothing changes unless it is the current Version.
+    // a waker passes it: it resolves the wait, which starts a new Version. a subflow that is not waiting yet stays Executing,
+    // and as its version has moved on, its MarkWaiting for the wait no longer applies
+    public void MarkReady(long? expectedVersion = null)
+    {
+        lock (_lock)
+        {
+            if (expectedVersion is { } version)
+            {
+                if (version != _version)
+                    return;
+
+                _version++;
+            }
+
             _currentStatus = _currentStatus switch
             {
                 Executing => Executing,
@@ -132,8 +174,9 @@ public class SubflowExecution
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
-    // a task that has already completed is no wait: the caller stays running, unless a suspension is requested
-    internal async Task SuspendedWhile(Task task)
+    // a task that has already completed is no wait: the caller stays running, unless a suspension is requested.
+    // with version, the Version taken before the task's wakers were set up, the caller does not wait if a waker already came
+    internal async Task SuspendedWhile(Task task, long? version = null)
     {
         if (task.IsCompleted)
         {
@@ -143,7 +186,7 @@ public class SubflowExecution
         }
 
         lock (_lock)
-            MarkWaiting();
+            MarkWaiting(expectedVersion: version);
         try
         {
             await task;
@@ -154,7 +197,7 @@ public class SubflowExecution
         }
     }
 
-    internal async Task<T> SuspendedWhile<T>(Task<T> task)
+    internal async Task<T> SuspendedWhile<T>(Task<T> task, long? version = null)
     {
         if (task.IsCompleted)
         {
@@ -163,7 +206,7 @@ public class SubflowExecution
         }
 
         lock (_lock)
-            MarkWaiting();
+            MarkWaiting(expectedVersion: version);
         try
         {
             return await task;
@@ -174,9 +217,10 @@ public class SubflowExecution
         }
     }
 
-    internal async Task SuspendUntil(Task task)
+    // with version, as for SuspendedWhile
+    internal async Task SuspendUntil(Task task, long? version = null)
     {
-        MarkWaiting();
+        MarkWaiting(expectedVersion: version);
         try
         {
             await task; // rethrows if the task failed or was cancelled

@@ -84,22 +84,24 @@ public class Context
         }
 
         var subflow = _subflowExecutions.Current;
+        // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.Version)
+        var version = subflow.Version;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var cancellation = cancellationToken.Register(() =>
         {
             // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
-            subflow.MarkReady();
+            subflow.MarkReady(expectedVersion: version);
             tcs.TrySetException(new OperationCanceledException(cancellationToken));
         });
         _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () =>
         {
             // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
-            subflow.MarkReady();
+            subflow.MarkReady(expectedVersion: version);
             tcs.TrySetResult();
         });
         try
         {
-            await subflow.SuspendUntil(tcs.Task);
+            await subflow.SuspendUntil(tcs.Task, version);
         }
         finally
         {
