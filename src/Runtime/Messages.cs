@@ -78,8 +78,10 @@ internal class Messages
             _states.SetState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
         
         var subflow = _subflowExecutions.Current;
+        // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.Version)
+        var version = subflow.Version;
         lock (_lock)
-            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow);
+            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow, version);
         
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
         DeliverMatchingMessages();
@@ -96,7 +98,7 @@ internal class Messages
 
                     _states.SetNull(messageId, removeDescendants: false);
                     // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
-                    subflow.MarkReady();
+                    subflow.MarkReady(expectedVersion: version);
                     tcs.SetResult(null);
                 }
             });
@@ -111,7 +113,7 @@ internal class Messages
 
                 _timeoutsManager.CancelTimeout(timeoutId);
                 // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
-                subflow.MarkReady();
+                subflow.MarkReady(expectedVersion: version);
                 // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
                 tcs.SetException(new OperationCanceledException(cancellationToken));
             }
@@ -119,7 +121,7 @@ internal class Messages
 
         try
         {
-            return await subflow.SuspendedWhile(tcs.Task);
+            return await subflow.SuspendedWhile(tcs.Task, version);
         }
         finally
         {
@@ -151,7 +153,7 @@ internal class Messages
                 _subscriptions.Remove(subscription.MessageId);
                 _inbox.Remove(number);
                 // ready before the wait completes, so the subflow is never seen waiting with its message delivered
-                subscription.Subflow.MarkReady();
+                subscription.Subflow.MarkReady(expectedVersion: subscription.Version);
                 subscription.CompletionSource.SetResult(message);
                 break;
             }
@@ -213,6 +215,8 @@ internal class Messages
         ExecutionScopeId MessageId,
         ExecutionScopeId TimeoutId,
         // the subscribing subflow: a message is delivered by the sender, in whose code the current subflow is another one
-        SubflowExecution Subflow
+        SubflowExecution Subflow,
+        // the subflow's Version when it subscribed, which a delivery passes to MarkReady
+        long Version
     );
 }

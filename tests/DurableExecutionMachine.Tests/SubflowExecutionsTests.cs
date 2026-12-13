@@ -123,4 +123,38 @@ public class SubflowExecutionsTests
         subflow.MarkWaiting(expectedVersion: earlier);
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
     }
+
+    [TestMethod]
+    public void MarkReady_WithTheCurrentVersion_StartsANewVersion_SoOnlyTheFirstWakerApplies()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflow = subflowExecutions.Started();
+        var version = subflow.Version;
+        subflow.MarkWaiting(expectedVersion: version);
+
+        subflow.MarkReady(expectedVersion: version);
+        Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
+        Assert.AreEqual(version + 1, subflow.Version);
+
+        subflow.MarkReady(expectedVersion: version);
+        Assert.AreEqual(version + 1, subflow.Version, "a second waker of the same wait does not apply");
+    }
+
+    [TestMethod]
+    public void Waker_BeforeTheSubflowIsWaiting_KeepsItRunning()
+    {
+        using var timeoutsManager = new TimeoutsManager();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflow = subflowExecutions.Started();
+        var allSuspended = subflowExecutions.WaitForAllSuspended();
+        var version = subflow.Version;
+
+        subflow.MarkReady(expectedVersion: version);
+        subflow.MarkWaiting(expectedVersion: version);
+
+        Assert.AreEqual(SubflowExecutionStatus.Executing, subflow.CurrentStatus);
+        Assert.IsFalse(allSuspended.IsCompleted, "the wait was resolved before it began, so the subflow never counted as suspended");
+        Assert.AreEqual(1, subflowExecutions.Running);
+    }
 }
