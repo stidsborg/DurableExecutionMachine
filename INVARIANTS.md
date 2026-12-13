@@ -39,14 +39,15 @@ moment while the parent is about to run.
 after a wait (`MarkExecuting` on a subflow that is not Executing). It never goes down, so a version kept for one wait
 never matches a later one.
 
-## A waker's other side effects rely on ids that are never reused
+## Wakers find their wait by id, and ids are never reused
 
-The version guards only the status change. A late waker still runs the rest of its callback. Completing the wait's
-task again does nothing (`TrySetResult`, `TrySetException`), but the wait's `finally` block still calls
-`TimeoutsManager.CancelTimeout(timeoutId)`, which removes whatever timeout is registered under that id.
+The version guards only the status change. Wakers also find what they remove by id: a timeout by its `timeoutId`
+(`TimeoutsManager.CancelTimeout`), and a subscription by its message id (`Messages`). A waker that runs after its wait
+is over finds its registration gone and changes nothing, but only because no later wait registers under the same id.
 
 This is safe only because the ids from `Scope.GetNextId()` are never reused within a machine. A loop scope that reuses
-ids across iterations must revisit this, as a late callback from one iteration could cancel the next iteration's timeout.
+ids across iterations must revisit this, as a late waker from one iteration could remove the next iteration's
+subscription or timeout.
 
 ## A snapshot never misses a wake-up that is due
 
