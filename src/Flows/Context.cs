@@ -135,7 +135,7 @@ public class Context
             // linked, so cancelling an outer WhenAny reaches this one's children, but not the other way round
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-            // on replay the winner is already known, so the losers start cancelled and stop at their next wait
+            // on replay the winner is already known, so the losers start cancelled and stop at their next wait without a stored result
             if (hasWinner)
                 await cancellation.CancelAsync();
 

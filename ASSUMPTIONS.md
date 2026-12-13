@@ -71,9 +71,14 @@ When `Context.WhenAny` cancels a child, every `Context.Message` and `Context.Del
 and the join waits for it. The token passed to a child is the same one, for work of the flow's own that should stop
 early.
 
-The `OperationCanceledException` passes through every `Context.Capture` it leaves as it is, so the flow can catch it
-as usual, and it is not stored: on replay the child starts cancelled and throws again at its next wait. An
-`OperationCanceledException` thrown in a child that has not been cancelled is stored like any other exception.
+The `OperationCanceledException` passes through every `Context.Capture` it leaves as a cancellation, so the flow can
+catch it as usual. Each of those captures stores it like any other exception and throws it as a cancellation again on
+replay. A child that had not been stopped before a restart starts cancelled on replay: its stored steps replay as
+before, and it throws at its first wait without a stored result (see [INVARIANTS.md](INVARIANTS.md)).
+
+On replay the token is cancelled earlier than it was in the original run, so flow code must not choose a path by
+reading the token itself, e.g. `token.IsCancellationRequested`, between durable steps. Only the machine's own waits
+look at it in a way that replays the same.
 
 ## Choices that depend on timing must be captured
 
