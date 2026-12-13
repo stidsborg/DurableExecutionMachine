@@ -71,40 +71,10 @@ public class Context
         => Capture(() => Task.FromResult(work()), flush);
     
     // cancellationToken is meant for a token handed out by WhenAny, so a losing child stops waiting. its cancellation is not stored:
-    // on replay the stored winner cancels the losers again. any other token would make a replay take a different path
-    public async Task Delay(TimeSpan delay, CancellationToken cancellationToken = default)
-    {
-        var timeoutId = Scope.GetNextId();
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (!_states.TryGet(timeoutId, out DateTime timeoutAt))
-        {
-            timeoutAt = _utcNow() + delay;
-            _states.SetState(timeoutId, timeoutAt, typeof(DateTime), removeDescendants: false);           
-        }
-
-        var subflow = _subflowExecutions.Current;
-        // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.Version)
-        var version = subflow.Version;
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var cancellation = cancellationToken.Register(() =>
-        {
-            // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
-            subflow.MarkReady(expectedVersion: version);
-            tcs.TrySetException(new OperationCanceledException(cancellationToken));
-        });
-        // the timeouts manager marks the subflow ready before it calls back
-        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, subflow, version, callback: () => tcs.TrySetResult());
-        try
-        {
-            await subflow.SuspendUntil(tcs.Task, version);
-        }
-        finally
-        {
-            // a fired timeout is removed when it fires (see TimeoutsManager.NotifyExpiredTimeouts). this removes it when the wait was cancelled
-            _states.TimeoutsManager.CancelTimeout(timeoutId);
-        }
-    }
+    // on replay the stored winner cancels the losers again. any other token would make a replay take a different path.
+    // a wait for a message that no message matches, so only its timeout or a cancellation ends it
+    public Task Delay(TimeSpan delay, CancellationToken cancellationToken = default)
+        => Message<object>(_ => false, delay, cancellationToken);
     
     // runs subTask as a subflow of its own, with its result captured: SubflowExecutions counts it from here until it completes.
     // it runs concurrently only because the caller starts several before awaiting them.
