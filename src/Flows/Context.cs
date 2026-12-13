@@ -85,7 +85,12 @@ public class Context
 
         var subflow = _subflowExecutions.Current;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var cancellation = cancellationToken.Register(() => tcs.TrySetException(new OperationCanceledException(cancellationToken)));
+        await using var cancellation = cancellationToken.Register(() =>
+        {
+            // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
+            subflow.MarkReady();
+            tcs.TrySetException(new OperationCanceledException(cancellationToken));
+        });
         _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () =>
         {
             // ready before the wait completes, so the subflow is never seen waiting with its timeout fired

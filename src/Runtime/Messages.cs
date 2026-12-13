@@ -110,6 +110,8 @@ internal class Messages
                     return;
 
                 _timeoutsManager.CancelTimeout(timeoutId);
+                // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
+                subflow.MarkReady();
                 // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
                 tcs.SetException(new OperationCanceledException(cancellationToken));
             }
