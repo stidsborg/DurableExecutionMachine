@@ -83,12 +83,30 @@ public class Context
             _states.SetState(timeoutId, timeoutAt, typeof(DateTime), removeDescendants: false);           
         }
 
+        var subflow = _subflowExecutions.Current;
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var cancellation = cancellationToken.Register(() => tcs.TrySetException(new OperationCanceledException(cancellationToken)));
-        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () => tcs.TrySetResult());
+        await using var cancellation = cancellationToken.Register(() =>
+        {
+            lock (_subflowExecutions.Lock)
+                tcs.TrySetException(new OperationCanceledException(cancellationToken));
+        });
+        _states.TimeoutsManager.RegisterTimeout(timeoutId, timeoutAt, callback: () =>
+        {
+            lock (_subflowExecutions.Lock)
+            {
+                // the wait is resolved by whoever completes it first: this timeout or a cancellation.
+                // once it is resolved the subflow may be at a later wait, which this timeout must not mark ready
+                if (tcs.Task.IsCompleted)
+                    return;
+
+                // ready before the wait completes, so the subflow is never seen waiting with its timeout fired
+                subflow.MarkReady();
+                tcs.SetResult();
+            }
+        });
         try
         {
-            await _subflowExecutions.Current.SuspendUntil(tcs.Task);
+            await subflow.SuspendUntil(tcs.Task);
         }
         finally
         {
