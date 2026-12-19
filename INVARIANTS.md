@@ -18,14 +18,15 @@ A waker is a callback that resolves a wait: a message delivery, a timeout, a can
 2. Set up the wakers. Each one keeps that epoch.
 3. Wait through `SuspendedWhile`, passing the epoch.
 
-Each waker calls `MarkReady(expectedEpoch: epoch)` before it completes the wait's task. For a timeout,
-`TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. The last child of a
-join makes it before the child is removed from `SubflowExecutions`, so the parent or the child always counts as running.
+Each waker calls `MarkReady(expectedEpoch: epoch)` before it completes the wait's task. A delivery, a timeout and a
+cancellation all do so in `Messages.Resolve`, the only way a wait for a message ends. The last child of a join makes the
+call before the child is removed from `SubflowExecutions`, so the parent or the child always counts as running.
 This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
-- Only the first waker applies: its `MarkReady` moves the epoch on, so the other wakers' calls change nothing.
+- Only the first waker applies. In `Messages.Resolve` it removes the subscription, so the others return before they
+  reach `MarkReady`. `MarkReady` also moves the epoch on, so a second call for the same wait would change nothing.
 - A waker that comes before the subflow is Waiting leaves it Executing, and as the epoch has moved on, the wait's
   `MarkWaiting` changes nothing either. The subflow keeps running and is not held by a suspension. If this keeps
   happening, a suspension could wait a long time for the subflow; that is accepted as an edge case.
@@ -62,13 +63,18 @@ restart, put it back in the inbox (`Messages.Initialize`), from where it could b
 
 The choice of subscription is made under `Messages`' lock, which also removes the subscription and the inbox entry, so
 two deliveries running at once cannot hand the same message to two waits. A delivery, a timeout and a cancellation each
-remove the subscription under that lock before they write the wait's result, so only one of them writes it.
+remove the subscription under that lock before they write the wait's result (`Messages.Resolve`), so only one of them
+writes it.
 
 ## A snapshot never misses a wake-up that is due
 
 `States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
-`TimeoutsManager` marks a fired timeout's subflow Ready and removes the timeout in one step under its lock, and
-`Serialize` reads the timeouts before the statuses, so a snapshot sees the timeout, the Ready subflow, or both.
+`Messages.Resolve` stores a wait's result, marks its subflow Ready and removes its timeout in one `States.Lock`, which
+`Serialize` also takes. So a snapshot sees either the timeout or the Ready subflow, and never the result without the
+Ready subflow.
+
+`TimeoutsManager` therefore leaves a fired timeout registered until its callback, which calls `Messages.Resolve`, has
+run. Removing it earlier would be outside that lock, and a snapshot could see neither.
 
 ## A stored result takes precedence over cancellation
 

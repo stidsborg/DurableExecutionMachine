@@ -11,8 +11,7 @@ internal class TimeoutsManager : IDisposable
     private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    // epoch is the subflow's WaitEpoch taken before its wakers were set up (see SubflowExecution.WaitEpoch)
-    private record RegisteredTimeout(DateTime Timeout, SubflowExecution Subflow, long WaitEpoch, Action Callback);
+    private record RegisteredTimeout(DateTime Timeout, Action Callback);
 
     public TimeoutsManager()
         => _timer = new Timer(
@@ -36,28 +35,29 @@ internal class TimeoutsManager : IDisposable
     public void NotifyExpiredTimeouts()
     {
         var now = DateTime.UtcNow;
-        List<RegisteredTimeout> expired;
+        List<KeyValuePair<ExecutionScopeId, RegisteredTimeout>> expired;
         lock (_lock)
         {
             if (_disposed)
                 return;
-            
-            expired = new List<RegisteredTimeout>();
-            foreach (var (id, registeredTimeout) in _timeouts.ToList())
-                if (registeredTimeout.Timeout <= now)
-                {
-                    // ready and removed in one step, so a snapshot sees the timeout or the ready subflow (see States.Serialize).
-                    // ready before the callback completes the wait, so the subflow is never seen waiting with its timeout fired
-                    registeredTimeout.Subflow.MarkReady(expectedEpoch: registeredTimeout.WaitEpoch);
-                    _timeouts.Remove(id);
-                    expired.Add(registeredTimeout);
-                }
+
+            expired = _timeouts.Where(kv => kv.Value.Timeout <= now).ToList();
+            // the timer is set again below, so a callback that cancels its timeout need not do it
+            _nextWakeUp = null;
+        }
+
+        foreach (var (_, registeredTimeout) in expired)
+            registeredTimeout.Callback();
+
+        lock (_lock)
+        {
+            // removed only now that the callbacks have marked the subflows ready, so a snapshot sees the timeout or the ready subflow (see Messages.Resolve).
+            // a callback removes its own timeout, unless the wait was resolved before the timeout was registered
+            foreach (var (id, _) in expired)
+                _timeouts.Remove(id);
 
             ScheduleNextWakeUp();
         }
-
-        foreach (var registeredTimeout in expired)
-            registeredTimeout.Callback();
     }
     
     public void CancelTimeout(ExecutionScopeId id)
@@ -70,15 +70,16 @@ internal class TimeoutsManager : IDisposable
         }
     }
     
-    // when the timeout fires, the subflow is marked ready with expectedEpoch: epoch, and then callback completes the wait
-    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, SubflowExecution subflow, long epoch, Action callback)
+    // callback runs when the timeout fires, outside the lock. it marks the subflow ready before it returns, as the timeout is removed after it.
+    // it may run more than once, if the expired timeouts are notified again before the timeout is removed
+    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, Action callback)
     {
         lock (_lock)
         {
             if (_nextWakeUp is null || timeout < _nextWakeUp)
                 ScheduleWakeUp(timeout);
 
-            _timeouts[id] = new RegisteredTimeout(timeout, subflow, epoch, callback);
+            _timeouts[id] = new RegisteredTimeout(timeout, callback);
         }
     }
 

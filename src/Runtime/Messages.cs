@@ -88,35 +88,23 @@ internal class Messages
 
         // registered after delivering, so a message already in the inbox wins over a timeout that is already due
         if (timeoutAt is not null)
-            // the timeouts manager marks the subflow ready before it calls back
-            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, subflow, epoch, () =>
-            {
-                lock (_lock)
-                {
-                    // the subscription is removed by whoever resolves the wait first: a delivery, a cancellation or this timeout
-                    if (!_subscriptions.Remove(messageId))
-                        return;
-
-                    _states.SetNull(messageId, removeDescendants: false);
-                    tcs.SetResult(null);
-                }
-            });
+            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, () =>
+                Resolve(
+                    messageId,
+                    storeResult: () => _states.SetNull(messageId, removeDescendants: false),
+                    complete: () => tcs.SetResult(null)
+                )
+            );
 
         await using var cancellation = cancellationToken.Register(() =>
-        {
-            lock (_lock)
-            {
-                // the subscription is removed when a message is delivered to it or its timeout fires
-                if (!_subscriptions.Remove(messageId))
-                    return;
-
-                _timeoutsManager.CancelTimeout(timeoutId);
-                // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
-                subflow.MarkReady(expectedEpoch: epoch);
+            Resolve(
+                messageId,
+                // a cancellation is not stored: on replay the stored winner cancels the losers again
+                storeResult: () => { },
                 // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
-                tcs.SetException(new OperationCanceledException(cancellationToken));
-            }
-        });
+                complete: () => tcs.SetException(new OperationCanceledException(cancellationToken))
+            )
+        );
 
         try
         {
@@ -124,8 +112,30 @@ internal class Messages
         }
         finally
         {
-            // a fired timeout is removed when it fires (see TimeoutsManager.NotifyExpiredTimeouts), and a delivery or a cancellation removes it. this removes a timeout registered after a delivery already resolved the wait
+            // whoever resolves the wait removes its timeout (see Resolve). this removes a timeout registered after a delivery already resolved the wait
             _timeoutsManager.CancelTimeout(timeoutId);
+        }
+    }
+
+    // the only way a wait ends: a delivery, its timeout and a cancellation all call this.
+    // the first of them removes the subscription, so it alone decides the wait's result, and the others change nothing
+    private void Resolve(ExecutionScopeId messageId, Action storeResult, Action complete)
+    {
+        lock (_lock)
+        {
+            if (!_subscriptions.Remove(messageId, out var subscription))
+                return;
+
+            // one step for a snapshot (see States.Serialize): the result is stored, the subflow is ready and the timeout is gone, or none of it
+            _states.Lock(doWhileLocked: () =>
+            {
+                storeResult();
+                subscription.Subflow.MarkReady(expectedEpoch: subscription.WaitEpoch);
+                _timeoutsManager.CancelTimeout(subscription.TimeoutId);
+            });
+
+            // ready before the wait completes, so the subflow is never seen waiting with its wait resolved
+            complete();
         }
     }
 
@@ -141,19 +151,17 @@ internal class Messages
                     continue;
 
                 // moving the message from the inbox to the subscription is atomic with respect to flushes.
-                // the timeout cannot have resolved the subscription as it removes the subscription under the same lock
-                _states.Lock(doWhileLocked: () =>
-                {
-                    _states.SetState(subscription.MessageId, message, message.GetType(), removeDescendants: false);
-                    _states.Remove(_messagesExecutionScope.CreateChild(number));
-                });
-
-                _timeoutsManager.CancelTimeout(subscription.TimeoutId);
-                _subscriptions.Remove(subscription.MessageId);
+                // the subscription is still there, as it is only removed under the same lock
+                Resolve(
+                    subscription.MessageId,
+                    storeResult: () =>
+                    {
+                        _states.SetState(subscription.MessageId, message, message.GetType(), removeDescendants: false);
+                        _states.Remove(_messagesExecutionScope.CreateChild(number));
+                    },
+                    complete: () => subscription.CompletionSource.SetResult(message)
+                );
                 _inbox.Remove(number);
-                // ready before the wait completes, so the subflow is never seen waiting with its message delivered
-                subscription.Subflow.MarkReady(expectedEpoch: subscription.WaitEpoch);
-                subscription.CompletionSource.SetResult(message);
                 break;
             }
         }
@@ -215,7 +223,7 @@ internal class Messages
         ExecutionScopeId TimeoutId,
         // the subscribing subflow: a message is delivered by the sender, in whose code the current subflow is another one
         SubflowExecution Subflow,
-        // the subflow's WaitEpoch when it subscribed, which a delivery passes to MarkReady
+        // the subflow's WaitEpoch when it subscribed, which Resolve passes to MarkReady
         long WaitEpoch
     );
 }
