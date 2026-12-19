@@ -149,6 +149,20 @@ public class WhenAllTests
     }
 
     [TestMethod]
+    public async Task WhenAll_ReturnsAnEmptyArray_WithoutCountingAsSuspended_WhenGivenNoChildren()
+    {
+        var states = TestHost.NewStates();
+        var ctx = CreateContext(states);
+        var allSuspended = states.SubflowExecutions.WaitForAllSuspended();
+
+        var results = await ctx.WhenAll<int>([], flush: false).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(0, results.Length);
+        Assert.IsFalse(allSuspended.IsCompleted, "there was nothing to wait for, so the caller never counted as suspended");
+        Assert.AreEqual(1, states.SubflowExecutions.Running);
+    }
+
+    [TestMethod]
     public async Task Suspend_Completes_WhileWhenAllChildIsParkedInDelay()
     {
         var factory = new StateMachineFactory<object, int, int>(
