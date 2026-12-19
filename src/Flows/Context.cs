@@ -104,6 +104,10 @@ public class Context
     {
         return Capture(async () =>
         {
+            // no child would mark the parent ready, so there is nothing to wait for
+            if (children.Count == 0)
+                return [];
+
             var parent = _subflowExecutions.Current;
             // taken before the children start, as the last of them to complete is the waker of the parent's wait (see SubflowExecution.Version)
             var version = parent.Version;
