@@ -11,8 +11,8 @@ internal class TimeoutsManager : IDisposable
     private DateTime? _nextWakeUp;
     private bool _disposed;
     
-    // version is the subflow's Version taken before its wakers were set up (see SubflowExecution.Version)
-    private record RegisteredTimeout(DateTime Timeout, SubflowExecution Subflow, long Version, Action Callback);
+    // epoch is the subflow's WaitEpoch taken before its wakers were set up (see SubflowExecution.WaitEpoch)
+    private record RegisteredTimeout(DateTime Timeout, SubflowExecution Subflow, long WaitEpoch, Action Callback);
 
     public TimeoutsManager()
         => _timer = new Timer(
@@ -48,7 +48,7 @@ internal class TimeoutsManager : IDisposable
                 {
                     // ready and removed in one step, so a snapshot sees the timeout or the ready subflow (see States.Serialize).
                     // ready before the callback completes the wait, so the subflow is never seen waiting with its timeout fired
-                    registeredTimeout.Subflow.MarkReady(expectedVersion: registeredTimeout.Version);
+                    registeredTimeout.Subflow.MarkReady(expectedEpoch: registeredTimeout.WaitEpoch);
                     _timeouts.Remove(id);
                     expired.Add(registeredTimeout);
                 }
@@ -70,15 +70,15 @@ internal class TimeoutsManager : IDisposable
         }
     }
     
-    // when the timeout fires, the subflow is marked ready with expectedVersion: version, and then callback completes the wait
-    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, SubflowExecution subflow, long version, Action callback)
+    // when the timeout fires, the subflow is marked ready with expectedEpoch: epoch, and then callback completes the wait
+    public void RegisterTimeout(ExecutionScopeId id, DateTime timeout, SubflowExecution subflow, long epoch, Action callback)
     {
         lock (_lock)
         {
             if (_nextWakeUp is null || timeout < _nextWakeUp)
                 ScheduleWakeUp(timeout);
 
-            _timeouts[id] = new RegisteredTimeout(timeout, subflow, version, callback);
+            _timeouts[id] = new RegisteredTimeout(timeout, subflow, epoch, callback);
         }
     }
 

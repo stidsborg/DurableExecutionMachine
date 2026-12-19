@@ -78,10 +78,10 @@ internal class Messages
             _states.SetState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
         
         var subflow = _subflowExecutions.Current;
-        // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.Version)
-        var version = subflow.Version;
+        // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.WaitEpoch)
+        var epoch = subflow.WaitEpoch;
         lock (_lock)
-            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow, version);
+            _subscriptions[messageId] = new Subscription(filter, tcs, messageId, timeoutId, subflow, epoch);
         
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
         DeliverMatchingMessages();
@@ -89,7 +89,7 @@ internal class Messages
         // registered after delivering, so a message already in the inbox wins over a timeout that is already due
         if (timeoutAt is not null)
             // the timeouts manager marks the subflow ready before it calls back
-            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, subflow, version, () =>
+            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, subflow, epoch, () =>
             {
                 lock (_lock)
                 {
@@ -112,7 +112,7 @@ internal class Messages
 
                 _timeoutsManager.CancelTimeout(timeoutId);
                 // ready before the wait completes, so the subflow is never seen waiting with its wait cancelled
-                subflow.MarkReady(expectedVersion: version);
+                subflow.MarkReady(expectedEpoch: epoch);
                 // failed rather than cancelled, so awaiting it throws an OperationCanceledException and not its subtype TaskCanceledException
                 tcs.SetException(new OperationCanceledException(cancellationToken));
             }
@@ -120,7 +120,7 @@ internal class Messages
 
         try
         {
-            return await subflow.SuspendedWhile(tcs.Task, version);
+            return await subflow.SuspendedWhile(tcs.Task, epoch);
         }
         finally
         {
@@ -152,7 +152,7 @@ internal class Messages
                 _subscriptions.Remove(subscription.MessageId);
                 _inbox.Remove(number);
                 // ready before the wait completes, so the subflow is never seen waiting with its message delivered
-                subscription.Subflow.MarkReady(expectedVersion: subscription.Version);
+                subscription.Subflow.MarkReady(expectedEpoch: subscription.WaitEpoch);
                 subscription.CompletionSource.SetResult(message);
                 break;
             }
@@ -215,7 +215,7 @@ internal class Messages
         ExecutionScopeId TimeoutId,
         // the subscribing subflow: a message is delivered by the sender, in whose code the current subflow is another one
         SubflowExecution Subflow,
-        // the subflow's Version when it subscribed, which a delivery passes to MarkReady
-        long Version
+        // the subflow's WaitEpoch when it subscribed, which a delivery passes to MarkReady
+        long WaitEpoch
     );
 }

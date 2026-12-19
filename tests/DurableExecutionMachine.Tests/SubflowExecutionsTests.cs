@@ -12,10 +12,10 @@ public class SubflowExecutionsTests
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
-        var version = subflow.Version;
+        var epoch = subflow.WaitEpoch;
 
-        subflow.MarkReady(expectedVersion: version);
-        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), version));
+        subflow.MarkReady(expectedEpoch: epoch);
+        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), epoch));
 
         Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
         Assert.AreEqual(1, subflowExecutions.Running);
@@ -27,13 +27,13 @@ public class SubflowExecutionsTests
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
-        var version = subflow.Version;
+        var epoch = subflow.WaitEpoch;
 
         subflowExecutions.RequestSuspension();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
-        subflow.MarkReady(expectedVersion: version);
+        subflow.MarkReady(expectedEpoch: epoch);
 
-        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), version).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), epoch).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.IsFalse(allSuspended.IsCompleted, "the caller runs to its next wait before the suspension completes");
         Assert.AreEqual(1, subflowExecutions.Running);
     }
@@ -47,7 +47,7 @@ public class SubflowExecutionsTests
         var second = subflowExecutions.Started();
 
         var waited = new TaskCompletionSource<int>();
-        var wait = second.SuspendedWhile(waited.Task, second.Version);
+        var wait = second.SuspendedWhile(waited.Task, second.WaitEpoch);
 
         Assert.AreEqual(2, subflowExecutions.Total);
         Assert.AreEqual(1, subflowExecutions.Running);
@@ -68,12 +68,12 @@ public class SubflowExecutionsTests
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
-        var version = subflow.Version;
+        var epoch = subflow.WaitEpoch;
 
         subflowExecutions.RequestSuspension();
         var waited = new TaskCompletionSource<int>();
-        var wait = subflow.SuspendedWhile(waited.Task, version);
-        subflow.MarkReady(expectedVersion: version);
+        var wait = subflow.SuspendedWhile(waited.Task, epoch);
+        subflow.MarkReady(expectedEpoch: epoch);
         waited.SetResult(5);
         await subflowExecutions.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
@@ -88,59 +88,59 @@ public class SubflowExecutionsTests
     }
 
     [TestMethod]
-    public void Version_Changes_OnlyWhenTheSubflowRunsAgainAfterAWait()
+    public void WaitEpoch_Changes_OnlyWhenTheSubflowRunsAgainAfterAWait()
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
-        var version = subflow.Version;
+        var epoch = subflow.WaitEpoch;
 
-        subflow.MarkWaiting(expectedVersion: version);
+        subflow.MarkWaiting(expectedEpoch: epoch);
         subflow.MarkReady();
-        Assert.AreEqual(version, subflow.Version, "the wait belongs to the stretch that ends with it");
+        Assert.AreEqual(epoch, subflow.WaitEpoch, "the wait belongs to the stretch that ends with it");
 
         subflow.MarkExecuting();
-        Assert.AreEqual(version + 1, subflow.Version);
+        Assert.AreEqual(epoch + 1, subflow.WaitEpoch);
 
         subflow.MarkExecuting();
-        Assert.AreEqual(version + 1, subflow.Version, "the subflow was already running");
+        Assert.AreEqual(epoch + 1, subflow.WaitEpoch, "the subflow was already running");
     }
 
     [TestMethod]
-    public void MarkMethods_WithAnEarlierVersion_ChangeNothing()
+    public void MarkMethods_WithAnEarlierEpoch_ChangeNothing()
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
-        var earlier = subflow.Version;
-        subflow.MarkWaiting(expectedVersion: earlier);
+        var earlier = subflow.WaitEpoch;
+        subflow.MarkWaiting(expectedEpoch: earlier);
         subflow.MarkExecuting();
-        subflow.MarkWaiting(expectedVersion: subflow.Version);
+        subflow.MarkWaiting(expectedEpoch: subflow.WaitEpoch);
 
-        subflow.MarkReady(expectedVersion: earlier);
+        subflow.MarkReady(expectedEpoch: earlier);
         Assert.AreEqual(SubflowExecutionStatus.Waiting, subflow.CurrentStatus);
 
-        subflow.MarkReady(expectedVersion: subflow.Version);
+        subflow.MarkReady(expectedEpoch: subflow.WaitEpoch);
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
-        subflow.MarkWaiting(expectedVersion: earlier);
+        subflow.MarkWaiting(expectedEpoch: earlier);
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
     }
 
     [TestMethod]
-    public void MarkReady_WithTheCurrentVersion_StartsANewVersion_SoOnlyTheFirstWakerApplies()
+    public void MarkReady_WithTheCurrentEpoch_StartsANewEpoch_SoOnlyTheFirstWakerApplies()
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
-        var version = subflow.Version;
-        subflow.MarkWaiting(expectedVersion: version);
+        var epoch = subflow.WaitEpoch;
+        subflow.MarkWaiting(expectedEpoch: epoch);
 
-        subflow.MarkReady(expectedVersion: version);
+        subflow.MarkReady(expectedEpoch: epoch);
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
-        Assert.AreEqual(version + 1, subflow.Version);
+        Assert.AreEqual(epoch + 1, subflow.WaitEpoch);
 
-        subflow.MarkReady(expectedVersion: version);
-        Assert.AreEqual(version + 1, subflow.Version, "a second waker of the same wait does not apply");
+        subflow.MarkReady(expectedEpoch: epoch);
+        Assert.AreEqual(epoch + 1, subflow.WaitEpoch, "a second waker of the same wait does not apply");
     }
 
     [TestMethod]
@@ -150,10 +150,10 @@ public class SubflowExecutionsTests
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
-        var version = subflow.Version;
+        var epoch = subflow.WaitEpoch;
 
-        subflow.MarkReady(expectedVersion: version);
-        subflow.MarkWaiting(expectedVersion: version);
+        subflow.MarkReady(expectedEpoch: epoch);
+        subflow.MarkWaiting(expectedEpoch: epoch);
 
         Assert.AreEqual(SubflowExecutionStatus.Executing, subflow.CurrentStatus);
         Assert.IsFalse(allSuspended.IsCompleted, "the wait was resolved before it began, so the subflow never counted as suspended");
