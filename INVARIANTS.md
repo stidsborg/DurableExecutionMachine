@@ -11,14 +11,17 @@ The rules below rely on this; flow code that breaks it is covered in ASSUMPTIONS
 
 ## A wait's wakers mark the subflow Ready before they complete the wait
 
-A waker is a callback that resolves a wait: a message delivery, a timeout or a cancellation. A wait is set up in this order:
+A waker is a callback that resolves a wait: a message delivery, a timeout, a cancellation or, for the join of
+`Context.WhenAll`, the last child to complete. A wait is set up in this order:
 
 1. Read the subflow's `Version` while it is Executing, before any waker is set up.
 2. Set up the wakers. Each one keeps that version.
 3. Wait through `SuspendedWhile`, passing the version.
 
 Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. For a timeout,
-`TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. This gives:
+`TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. The last child of a
+`Context.WhenAll` makes it before the child is removed from `SubflowExecutions`, so the parent or the child always
+counts as running. This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
@@ -30,9 +33,9 @@ Each waker calls `MarkReady(expectedVersion: version)` before it completes the w
   before the subflow can set up its next wait. Removing a waker does not stop a call that is already under way
   (`TimeoutsManager` calls a fired timeout's callback outside its lock), which is why this matters.
 
-Known gap: the join of `Context.WhenAll` and `Context.WhenAny` does not follow this rule yet. The parent waits without
-a version, and the last child to complete does not mark the parent Ready, so the machine can look quiescent for a
-moment while the parent is about to run.
+Known gap: `Context.WhenAny` does not follow this rule yet, neither when it waits for the winner nor when it joins the
+losers. The parent waits without a version, and the child that ends the wait does not mark the parent Ready, so the
+machine can look quiescent for a moment while the parent is about to run.
 
 ## The version only moves forward
 

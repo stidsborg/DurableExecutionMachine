@@ -78,8 +78,9 @@ public class Context
     
     // runs subTask as a subflow of its own, with its result captured: SubflowExecutions counts it from here until it completes.
     // it runs concurrently only because the caller starts several before awaiting them.
-    // async, so the new subflow is current only within it and its caller's is back once it returns
-    private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush)
+    // async, so the new subflow is current only within it and its caller's is back once it returns.
+    // beforeCompleted runs while the subflow still counts, so a parent it marks ready is so before the subflow is gone
+    private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush, Action? beforeCompleted = null)
     {
         var subflow = _subflowExecutions.Started();
         try
@@ -92,6 +93,7 @@ public class Context
         }
         finally
         {
+            beforeCompleted?.Invoke();
             _subflowExecutions.Completed(subflow);
         }
     }
@@ -100,15 +102,30 @@ public class Context
     // lazy query can't be passed straight in and the caller has to fix the order when it materialises one
     public Task<T[]> WhenAll<T>(IReadOnlyList<Func<Task<T>>> children, bool flush = true)
     {
-        var parentId = Scope.GetNextId();
-        return Capture(parentId, async () =>
+        return Capture(async () =>
         {
+            var parent = _subflowExecutions.Current;
+            // taken before the children start, as the last of them to complete is the waker of the parent's wait (see SubflowExecution.Version)
+            var version = parent.Version;
+            var remaining = children.Count;
+
             var tasks = children
-                .Select(child => RunSubflow(child, flush))
+                .Select(child =>
+                    RunSubflow(
+                        child,
+                        flush,
+                        beforeCompleted: () =>
+                        {
+                            // the children may complete at the same time, on different threads
+                            if (Interlocked.Decrement(ref remaining) == 0)
+                                parent.MarkReady(expectedVersion: version);
+                        }
+                    )
+                )
                 .ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
-            return await _subflowExecutions.Current.SuspendedWhile(Task.WhenAll(tasks));
+            return await parent.SuspendedWhile(Task.WhenAll(tasks), version);
         }, flush);
     }
 
