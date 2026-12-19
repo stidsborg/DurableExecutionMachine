@@ -288,6 +288,54 @@ public class MessagesTests
         Assert.AreEqual("hello", stored[new ExecutionScopeId("-1.0.0")]);
     }
 
+    [TestMethod]
+    public async Task Serialize_TellsTheHostToResumeNow_WheneverItContainsTheDeliveredMessage()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var (_, subflowExecutions, states, messages) = NewMessages();
+            var messageId = new ExecutionScopeId("0");
+            // holds the subflow once it is ready, so it does not run on before the snapshot is taken
+            subflowExecutions.RequestSuspension();
+            var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: null);
+
+            _ = Task.Run(() => messages.Deliver("hello", idempotencyKey: null));
+            SerializedStateMachine snapshot;
+            do
+                snapshot = states.Serialize();
+            while (!States.DeserializeToDictionary(snapshot.States).ContainsKey(messageId));
+
+            Assert.IsNotNull(snapshot.ResumeAt, "the message is at the wait, so the subflow is ready");
+            subflowExecutions.Release();
+            Assert.AreEqual("hello", await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
+    [TestMethod]
+    public async Task Serialize_AlwaysHasAResumeAt_WhileAWaitWithATimeoutIsCancelled()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var (_, subflowExecutions, states, messages) = NewMessages();
+            var messageId = new ExecutionScopeId("0");
+            using var cancellation = new CancellationTokenSource();
+            subflowExecutions.RequestSuspension();
+            var subscription = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: DateTime.UtcNow.AddHours(1), cancellation.Token);
+
+            var cancelled = Task.Run(() => cancellation.Cancel());
+            bool done;
+            do
+            {
+                done = cancelled.IsCompleted;
+                Assert.IsNotNull(states.Serialize().ResumeAt, "the timeout is registered until the subflow is ready");
+            }
+            while (!done);
+
+            subflowExecutions.Release();
+            await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => subscription.WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
     private static (TimeoutsManager, SubflowExecutions, States, Messages) NewMessages()
     {
         var timeoutsManager = new TimeoutsManager();

@@ -6,31 +6,26 @@ namespace DurableExecutionMachine.Tests;
 public class TimeoutsManagerTests
 {
     [TestMethod]
-    public async Task FiredTimeout_MarksTheSubflowReady_AndIsRemoved_BeforeItsCallback()
+    public async Task FiredTimeout_StaysRegistered_UntilItsCallbackHasRun()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflow = TestHost.NewStates(timeoutsManager).SubflowExecutions.Started();
-        var epoch = subflow.WaitEpoch;
-        subflow.MarkWaiting(expectedEpoch: epoch);
+        var timeout = DateTime.UtcNow.AddMinutes(-1);
         var fired = 0;
-        SubflowExecutionStatus? statusInCallback = null;
-        DateTime? minimumTimeoutInCallback = DateTime.MaxValue;
+        DateTime? minimumTimeoutInCallback = null;
 
-        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), DateTime.UtcNow.AddMinutes(-1), subflow, epoch, callback: () =>
+        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), timeout, callback: () =>
         {
-            statusInCallback = subflow.CurrentStatus;
             minimumTimeoutInCallback = timeoutsManager.MinimumTimeout;
-            timeoutsManager.NotifyExpiredTimeouts();
             Interlocked.Increment(ref fired);
         });
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (Volatile.Read(ref fired) == 0 && DateTime.UtcNow < deadline)
+        while (timeoutsManager.MinimumTimeout is not null && DateTime.UtcNow < deadline)
             await Task.Delay(10);
 
-        timeoutsManager.NotifyExpiredTimeouts();
+        Assert.IsNull(timeoutsManager.MinimumTimeout, "the fired timeout is removed after the callback");
+        Assert.AreEqual(timeout, minimumTimeoutInCallback, "the callback marks the subflow ready, so the timeout is registered until it has run");
 
+        timeoutsManager.NotifyExpiredTimeouts();
         Assert.AreEqual(1, fired);
-        Assert.AreEqual(SubflowExecutionStatus.Ready, statusInCallback, "the subflow is ready before the callback runs");
-        Assert.IsNull(minimumTimeoutInCallback, "the fired timeout is removed before the callback runs");
     }
 }
