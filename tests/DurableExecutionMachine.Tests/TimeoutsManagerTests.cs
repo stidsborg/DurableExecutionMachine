@@ -10,13 +10,13 @@ public class TimeoutsManagerTests
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflow = TestHost.NewStates(timeoutsManager).SubflowExecutions.Started();
-        var version = subflow.Version;
-        subflow.MarkWaiting(expectedVersion: version);
+        var epoch = subflow.WaitEpoch;
+        subflow.MarkWaiting(expectedEpoch: epoch);
         var fired = 0;
         SubflowExecutionStatus? statusInCallback = null;
         DateTime? minimumTimeoutInCallback = DateTime.MaxValue;
 
-        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), DateTime.UtcNow.AddMinutes(-1), subflow, version, callback: () =>
+        timeoutsManager.RegisterTimeout(new ExecutionScopeId("0"), DateTime.UtcNow.AddMinutes(-1), subflow, epoch, callback: () =>
         {
             statusInCallback = subflow.CurrentStatus;
             minimumTimeoutInCallback = timeoutsManager.MinimumTimeout;
