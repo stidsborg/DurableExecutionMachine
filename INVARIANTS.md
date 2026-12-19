@@ -14,22 +14,22 @@ The rules below rely on this; flow code that breaks it is covered in ASSUMPTIONS
 A waker is a callback that resolves a wait: a message delivery, a timeout, a cancellation or, for the join of
 `Context.WhenAll` and `Context.WhenAny`, the last child to complete. A wait is set up in this order:
 
-1. Read the subflow's `Version` while it is Executing, before any waker is set up.
-2. Set up the wakers. Each one keeps that version.
-3. Wait through `SuspendedWhile`, passing the version.
+1. Read the subflow's `WaitEpoch` while it is Executing, before any waker is set up.
+2. Set up the wakers. Each one keeps that epoch.
+3. Wait through `SuspendedWhile`, passing the epoch.
 
-Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. For a timeout,
+Each waker calls `MarkReady(expectedEpoch: epoch)` before it completes the wait's task. For a timeout,
 `TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. The last child of a
 join makes it before the child is removed from `SubflowExecutions`, so the parent or the child always counts as running.
 This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
-- Only the first waker applies: its `MarkReady` moves the version on, so the other wakers' calls change nothing.
-- A waker that comes before the subflow is Waiting leaves it Executing, and as the version has moved on, the wait's
+- Only the first waker applies: its `MarkReady` moves the epoch on, so the other wakers' calls change nothing.
+- A waker that comes before the subflow is Waiting leaves it Executing, and as the epoch has moved on, the wait's
   `MarkWaiting` changes nothing either. The subflow keeps running and is not held by a suspension. If this keeps
   happening, a suspension could wait a long time for the subflow; that is accepted as an edge case.
-- A late waker changes nothing. The wait resumes only once a waker has completed its task, so the version has moved on
+- A late waker changes nothing. The wait resumes only once a waker has completed its task, so the epoch has moved on
   before the subflow can set up its next wait. Removing a waker does not stop a call that is already under way
   (`TimeoutsManager` calls a fired timeout's callback outside its lock), which is why this matters.
 
@@ -37,15 +37,15 @@ The parent of a `Context.WhenAny` does not wait for the winner, only for the joi
 itself as the winner and cancels the losers, before it is removed from `SubflowExecutions`. The cancellation marks the
 losers' waits Ready before it returns, so here too a subflow that is about to run always counts as running.
 
-## The version only moves forward
+## The epoch only moves forward
 
-`Version` goes up when a waker resolves the wait (`MarkReady` with the current version) and when the subflow runs again
-after a wait (`MarkExecuting` on a subflow that is not Executing). It never goes down, so a version kept for one wait
+`WaitEpoch` goes up when a waker resolves the wait (`MarkReady` with the current epoch) and when the subflow runs again
+after a wait (`MarkExecuting` on a subflow that is not Executing). It never goes down, so an epoch kept for one wait
 never matches a later one.
 
 ## Wakers find their wait by id, and ids are never reused
 
-The version guards only the status change. Wakers also find what they remove by id: a timeout by its `timeoutId`
+The epoch guards only the status change. Wakers also find what they remove by id: a timeout by its `timeoutId`
 (`TimeoutsManager.CancelTimeout`), and a subscription by its message id (`Messages`). A waker that runs after its wait
 is over finds its registration gone and changes nothing, but only because no later wait registers under the same id.
 

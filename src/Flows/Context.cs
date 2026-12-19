@@ -109,8 +109,8 @@ public class Context
                 return [];
 
             var parent = _subflowExecutions.Current;
-            // taken before the children start, as the last of them to complete is the waker of the parent's wait (see SubflowExecution.Version)
-            var version = parent.Version;
+            // taken before the children start, as the last of them to complete is the waker of the parent's wait (see SubflowExecution.WaitEpoch)
+            var epoch = parent.WaitEpoch;
             var remaining = children.Count;
 
             var tasks = children
@@ -122,14 +122,14 @@ public class Context
                         {
                             // the children may complete at the same time, on different threads
                             if (Interlocked.Decrement(ref remaining) == 0)
-                                parent.MarkReady(expectedVersion: version);
+                                parent.MarkReady(expectedEpoch: epoch);
                         }
                     )
                 )
                 .ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
-            return await parent.SuspendedWhile(Task.WhenAll(tasks), version);
+            return await parent.SuspendedWhile(Task.WhenAll(tasks), epoch);
         }, flush);
     }
 
@@ -162,7 +162,7 @@ public class Context
 
             var parent = _subflowExecutions.Current;
             // taken before the children start, as in WhenAll
-            var version = parent.Version;
+            var epoch = parent.WaitEpoch;
             var remaining = childArray.Length;
 
             var tasks = childArray
@@ -182,7 +182,7 @@ public class Context
                             }
 
                             if (Interlocked.Decrement(ref remaining) == 0)
-                                parent.MarkReady(expectedVersion: version);
+                                parent.MarkReady(expectedEpoch: epoch);
                         }
                     )
                 )
@@ -191,7 +191,7 @@ public class Context
             try
             {
                 // the only wait of the parent: the winner cancels the losers itself, so the parent need not run until all have completed
-                await parent.SuspendedWhile(Task.WhenAll(tasks), version);
+                await parent.SuspendedWhile(Task.WhenAll(tasks), epoch);
             }
             catch
             {

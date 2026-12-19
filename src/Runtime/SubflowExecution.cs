@@ -5,8 +5,8 @@ namespace DurableExecutionMachine.Runtime;
 public class SubflowExecution
 {
     private SubflowExecutionStatus _currentStatus;
-    // see Version
-    private long _version;
+    // see WaitEpoch
+    private long _waitEpoch;
     // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
     private readonly SyncBarrier _syncBarrier;
@@ -37,26 +37,26 @@ public class SubflowExecution
     }
 
     // changes each time the subflow runs again after a wait (see MarkExecuting), so it names the stretch the subflow runs
-    // together with the wait that ends it. a waker set up during that stretch passes it to a mark method as expectedVersion,
+    // together with the wait that ends it. a waker set up during that stretch passes it to a mark method as expectedEpoch,
     // so its change no longer applies once the subflow runs again.
     // it also changes when a waker resolves the wait (see MarkReady), so only the first of a wait's wakers applies,
     // and the wait's MarkWaiting no longer applies if a waker came first
-    public long Version
+    public long WaitEpoch
     {
         get
         {
             lock (_lock)
-                return _version;
+                return _waitEpoch;
         }
     }
 
     // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended.
-    // nothing changes unless expectedVersion is the current Version
-    public void MarkWaiting(long expectedVersion)
+    // nothing changes unless expectedEpoch is the current WaitEpoch
+    public void MarkWaiting(long expectedEpoch)
     {
         lock (_lock)
         {
-            if (expectedVersion != _version)
+            if (expectedEpoch != _waitEpoch)
                 return;
 
             _currentStatus = Waiting;
@@ -65,31 +65,31 @@ public class SubflowExecution
         _subflowExecutions.SignalIfAllSuspended();
     }
 
-    // the subflow runs again after a wait, which starts a new Version
+    // the subflow runs again after a wait, which starts a new WaitEpoch
     public void MarkExecuting()
     {
         lock (_lock)
         {
             if (_currentStatus != Executing)
-                _version++;
+                _waitEpoch++;
 
             _currentStatus = Executing;
         }
     }
 
-    // with expectedVersion, nothing changes unless it is the current Version.
-    // a waker passes it: it resolves the wait, which starts a new Version. a subflow that is not waiting yet stays Executing,
-    // and as its version has moved on, its MarkWaiting for the wait no longer applies
-    public void MarkReady(long? expectedVersion = null)
+    // with expectedEpoch, nothing changes unless it is the current WaitEpoch.
+    // a waker passes it: it resolves the wait, which starts a new WaitEpoch. a subflow that is not waiting yet stays Executing,
+    // and as its epoch has moved on, its MarkWaiting for the wait no longer applies
+    public void MarkReady(long? expectedEpoch = null)
     {
         lock (_lock)
         {
-            if (expectedVersion.HasValue)
+            if (expectedEpoch.HasValue)
             {
-                if (expectedVersion.Value != _version)
+                if (expectedEpoch.Value != _waitEpoch)
                     return;
 
-                _version++;
+                _waitEpoch++;
             }
 
             _currentStatus = _currentStatus switch
@@ -170,12 +170,12 @@ public class SubflowExecution
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
-    // version is the Version taken before the task's wakers were set up. if a waker already came, the caller does not wait:
+    // epoch is the WaitEpoch taken before the task's wakers were set up. if a waker already came, the caller does not wait:
     // it stays running, even if a suspension is requested
-    internal async Task<T> SuspendedWhile<T>(Task<T> task, long version)
+    internal async Task<T> SuspendedWhile<T>(Task<T> task, long epoch)
     {
         lock (_lock)
-            MarkWaiting(expectedVersion: version);
+            MarkWaiting(expectedEpoch: epoch);
         try
         {
             return await task;
