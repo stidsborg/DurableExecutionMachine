@@ -37,7 +37,7 @@ public class SubflowExecutions
     // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(this, _syncBarrier, _suspensionBarrier, _timeoutsManager);
+        var execution = new SubflowExecution(subflowExecutions: this, _syncBarrier, _suspensionBarrier, _timeoutsManager);
         lock (Lock)
             _executions.Add(execution.Id, execution);
 

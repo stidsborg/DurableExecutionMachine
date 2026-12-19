@@ -111,12 +111,18 @@ public class Context
             var remaining = children.Count;
 
             var tasks = children
-                .Select(child => RunSubflow(child, flush, beforeCompleted: () =>
-                {
-                    // the children may complete at the same time, on different threads
-                    if (Interlocked.Decrement(ref remaining) == 0)
-                        parent.MarkReady(expectedVersion: version);
-                }))
+                .Select(child =>
+                    RunSubflow(
+                        child,
+                        flush,
+                        beforeCompleted: () =>
+                        {
+                            // the children may complete at the same time, on different threads
+                            if (Interlocked.Decrement(ref remaining) == 0)
+                                parent.MarkReady(expectedVersion: version);
+                        }
+                    )
+                )
                 .ToArray();
 
             // the parent counts as suspended while it waits, so a sync can complete while the children are parked
