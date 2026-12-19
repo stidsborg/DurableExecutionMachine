@@ -126,15 +126,14 @@ internal class Messages
             if (!_subscriptions.Remove(messageId, out var subscription))
                 return;
 
-            // stored and ready in one step, so a snapshot never contains the result of a wait whose subflow it does not see as ready
+            // one step for a snapshot (see States.Serialize): the result is stored, the subflow is ready and the timeout is gone, or none of it
             _states.Lock(doWhileLocked: () =>
             {
                 storeResult();
                 subscription.Subflow.MarkReady(expectedEpoch: subscription.WaitEpoch);
+                _timeoutsManager.CancelTimeout(subscription.TimeoutId);
             });
 
-            // ready before the timeout is removed, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
-            _timeoutsManager.CancelTimeout(subscription.TimeoutId);
             // ready before the wait completes, so the subflow is never seen waiting with its wait resolved
             complete();
         }

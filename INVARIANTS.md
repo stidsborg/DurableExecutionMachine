@@ -69,12 +69,12 @@ writes it.
 ## A snapshot never misses a wake-up that is due
 
 `States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
-A wait's timeout is removed only after its subflow is marked Ready: `Messages.Resolve` marks it first, and
-`TimeoutsManager` removes a fired timeout after its callback has run. `Serialize` reads the timeouts before the
-statuses, so a snapshot sees the timeout, the Ready subflow, or both.
+`Messages.Resolve` stores a wait's result, marks its subflow Ready and removes its timeout in one `States.Lock`, which
+`Serialize` also takes. So a snapshot sees either the timeout or the Ready subflow, and never the result without the
+Ready subflow.
 
-`Messages.Resolve` stores the result and marks the subflow Ready in one `States.Lock`, which `Serialize` also takes. So
-a snapshot that contains the result was taken when the subflow was already marked, also for a wait without a timeout.
+`TimeoutsManager` therefore leaves a fired timeout registered until its callback, which calls `Messages.Resolve`, has
+run. Removing it earlier would be outside that lock, and a snapshot could see neither.
 
 ## A stored result takes precedence over cancellation
 

@@ -51,7 +51,8 @@ internal class TimeoutsManager : IDisposable
 
         lock (_lock)
         {
-            // removed only now that the callbacks have marked the subflows ready, so a snapshot sees the timeout or the ready subflow (see States.Serialize)
+            // removed only now that the callbacks have marked the subflows ready, so a snapshot sees the timeout or the ready subflow (see Messages.Resolve).
+            // a callback removes its own timeout, unless the wait was resolved before the timeout was registered
             foreach (var (id, _) in expired)
                 _timeouts.Remove(id);
 
