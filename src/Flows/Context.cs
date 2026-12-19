@@ -146,10 +146,8 @@ public class Context
 
         return Capture(async () =>
         {
-            const int noWinner = -1;
             var winnerIndexId = Scope.GetNextId();
-            var hasWinner = _states.TryGet(winnerIndexId, out int storedWinnerIndex);
-            var winnerIndex = hasWinner ? storedWinnerIndex : noWinner;
+            var hasWinner = _states.TryGet(winnerIndexId, out int winnerIndex);
 
             // linked, so cancelling an outer WhenAny reaches this one's children, but not the other way round
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -171,8 +169,9 @@ public class Context
                         beforeCompleted: () =>
                         {
                             // the children may complete at the same time, on different threads
-                            if (Interlocked.CompareExchange(ref winnerIndex, index, comparand: noWinner) == noWinner)
+                            if (!Interlocked.Exchange(ref hasWinner, true))
                             {
+                                winnerIndex = index;
                                 // stored before the losers are cancelled, so a restart during the join cancels them again
                                 _states.SetState(winnerIndexId, index, typeof(int), removeDescendants: false);
                                 CancelLosers(cancellation);
