@@ -73,6 +73,44 @@ public class WhenAnyTests
     }
 
     [TestMethod]
+    public async Task WhenAny_StartsLaterChildrenCancelled_WhenAnEarlierChildFinishesWithoutWaiting()
+    {
+        var states = NewStates();
+        var messages = new Messages(states, states.SubflowExecutions, states.TimeoutsManager, () => DateTime.UtcNow);
+        messages.Initialize();
+        var ctx = CreateContext(states, messages);
+        _ = messages.Deliver("hello", idempotencyKey: null);
+
+        var winner = await ctx.WhenAny([
+            _ => Task.FromResult("fast"),
+            async ct => await ctx.Message<string>(ct)
+        ], flush: false).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual("fast", winner);
+        Assert.AreEqual("hello", await ctx.Message<string>().WaitAsync(TimeSpan.FromSeconds(5)), "the loser did not take the message");
+    }
+
+    [TestMethod]
+    public async Task WhenAny_ReturnsTheWinner_WhenACallbackOnTheLosersTokenThrows()
+    {
+        var states = NewStates();
+        var ctx = CreateContext(states);
+
+        var winner = await ctx.WhenAny([
+            async ct =>
+            {
+                ct.Register(() => throw new InvalidOperationException("boom"));
+                await ctx.Delay(TimeSpan.FromHours(1), ct);
+                return 1;
+            },
+            async _ => { await Task.Yield(); return 2; }
+        ]).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.AreEqual(2, winner);
+        Assert.AreEqual(1, states.SubflowExecutions.Running, "only the root subflow is running");
+    }
+
+    [TestMethod]
     public async Task WhenAny_CancelsNestedWhenAny_InLosingBranch()
     {
         var timeoutsManager = new TimeoutsManager();

@@ -80,7 +80,7 @@ public class Context
     // it runs concurrently only because the caller starts several before awaiting them.
     // async, so the new subflow is current only within it and its caller's is back once it returns.
     // beforeCompleted runs while the subflow still counts, so a parent it marks ready is so before the subflow is gone
-    private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush, Action? beforeCompleted = null)
+    private async Task<T> RunSubflow<T>(Func<Task<T>> subTask, bool flush, Action beforeCompleted)
     {
         var subflow = _subflowExecutions.Started();
         try
@@ -93,7 +93,7 @@ public class Context
         }
         finally
         {
-            beforeCompleted?.Invoke();
+            beforeCompleted();
             _subflowExecutions.Completed(subflow);
         }
     }
@@ -131,7 +131,8 @@ public class Context
 
     // the first child to finish wins, whether it succeeds or fails. the others are cancelled and still joined, so a child must pass
     // its token to its waits or the join blocks until they complete. cancellationToken is the token of an outer WhenAny, if any.
-    // as in WhenAll, children must come in the same order on every run
+    // as in WhenAll, children must come in the same order on every run.
+    // a child that finishes without waiting wins before the children after it start, so they start cancelled, as on replay
     public Task<T> WhenAny<T>(
         IReadOnlyList<Func<CancellationToken, Task<T>>> children, 
         bool flush = true, 
@@ -143,11 +144,12 @@ public class Context
         if (childArray.Length == 0)
             throw new ArgumentException("WhenAny needs at least one child", nameof(children));
 
-        var id = Scope.GetNextId();
-        return Capture(id, async () =>
+        return Capture(async () =>
         {
+            const int noWinner = -1;
             var winnerIndexId = Scope.GetNextId();
-            var hasWinner = _states.TryGet(winnerIndexId, out int winnerIndex);
+            var hasWinner = _states.TryGet(winnerIndexId, out int storedWinnerIndex);
+            var winnerIndex = hasWinner ? storedWinnerIndex : noWinner;
 
             // linked, so cancelling an outer WhenAny reaches this one's children, but not the other way round
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -156,23 +158,37 @@ public class Context
             if (hasWinner)
                 await cancellation.CancelAsync();
 
+            var parent = _subflowExecutions.Current;
+            // taken before the children start, as in WhenAll
+            var version = parent.Version;
+            var remaining = childArray.Length;
+
             var tasks = childArray
-                .Select(child => RunSubflow(() => child(cancellation.Token), flush))
+                .Select((child, index) =>
+                    RunSubflow(
+                        () => child(cancellation.Token),
+                        flush,
+                        beforeCompleted: () =>
+                        {
+                            // the children may complete at the same time, on different threads
+                            if (Interlocked.CompareExchange(ref winnerIndex, index, comparand: noWinner) == noWinner)
+                            {
+                                // stored before the losers are cancelled, so a restart during the join cancels them again
+                                _states.SetState(winnerIndexId, index, typeof(int), removeDescendants: false);
+                                CancelLosers(cancellation);
+                            }
+
+                            if (Interlocked.Decrement(ref remaining) == 0)
+                                parent.MarkReady(expectedVersion: version);
+                        }
+                    )
+                )
                 .ToArray();
-            
-            if (!hasWinner)
-            {
-                var first = await _subflowExecutions.Current.SuspendedWhile(Task.WhenAny(tasks));
-                winnerIndex = Array.IndexOf(tasks, first);
 
-                // stored before the losers are cancelled, so a restart during the join cancels them again
-                _states.SetState(winnerIndexId, winnerIndex, typeof(int), removeDescendants: false);
-            }
-
-            await cancellation.CancelAsync();
             try
             {
-                await _subflowExecutions.Current.SuspendedWhile(Task.WhenAll(tasks));
+                // the only wait of the parent: the winner cancels the losers itself, so the parent need not run until all have completed
+                await parent.SuspendedWhile(Task.WhenAll(tasks), version);
             }
             catch
             {
@@ -181,6 +197,19 @@ public class Context
 
             return await tasks[winnerIndex];
         }, flush);
+    }
+
+    // not CancelAsync, which returns before the token's callbacks have run: they mark the losers ready, which must happen while the winner still counts
+    private static void CancelLosers(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            cancellation.Cancel();
+        }
+        catch
+        {
+            // thrown by callbacks the flow registered on the token, after all of them have run. thrown away like the losers' other exceptions
+        }
     }
 
     // without a timeout the flow waits until a matching message arrives, so the result is never null.

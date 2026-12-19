@@ -68,6 +68,31 @@ public class WakeTests
         stm.Dispose();
     }
 
+    [TestMethod]
+    public void WinnerOfWhenAny_MarksTheLoserReady_AndTheLastChildTheParent_BeforeTheirContinuationsRun()
+    {
+        var context = new ManualSynchronizationContext();
+        var stm = StartWithoutContinuations(
+            ctx => ctx.WhenAny(
+                [
+                    ct => ctx.Message<string>(msg => msg == "loser", ct),
+                    ct => ctx.Message<string>(msg => msg == "winner", ct)
+                ],
+                flush: false
+            ),
+            context
+        );
+
+        // from here on a child or the parent is about to run until the flow completes
+        _ = stm.DeliverMessage("winner");
+        do
+            Assert.AreNotEqual(StateMachineStatus.Quiescent, stm.Status);
+        while (context.RunNext());
+
+        Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
+        stm.Dispose();
+    }
+
     private static StateMachine<object, string, string> StartWithoutContinuations(Func<Context, Task> wait, ManualSynchronizationContext? context = null)
     {
         var stm = new StateMachineFactory<object, string, string>(
