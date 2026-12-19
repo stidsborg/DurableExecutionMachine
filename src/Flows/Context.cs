@@ -102,8 +102,7 @@ public class Context
     // lazy query can't be passed straight in and the caller has to fix the order when it materialises one
     public Task<T[]> WhenAll<T>(IReadOnlyList<Func<Task<T>>> children, bool flush = true)
     {
-        var parentId = Scope.GetNextId();
-        return Capture(parentId, async () =>
+        return Capture(async () =>
         {
             var parent = _subflowExecutions.Current;
             // taken before the children start, as the last of them to complete is the waker of the parent's wait (see SubflowExecution.Version)
