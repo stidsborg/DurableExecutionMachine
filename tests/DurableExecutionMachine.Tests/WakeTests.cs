@@ -1,10 +1,11 @@
+using System.Collections.Concurrent;
 using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 
 namespace DurableExecutionMachine.Tests;
 
 // the wakers of a wait mark its subflow ready before they complete the wait.
-// the flows run on a context that never runs their continuations, so the subflow becomes ready only if the waker marks it ready
+// the flows run on a context that runs their continuations only when the test says so, so the subflow becomes ready only if the waker marks it ready
 [TestClass]
 public class WakeTests
 {
@@ -38,7 +39,36 @@ public class WakeTests
         await AssertBecomesRunning(stm);
     }
 
-    private static StateMachine<object, string, string> StartWithoutContinuations(Func<Context, Task> wait)
+    [TestMethod]
+    public void LastChildOfWhenAll_MarksTheParentReady_BeforeItsContinuationRuns()
+    {
+        var context = new ManualSynchronizationContext();
+        var stm = StartWithoutContinuations(
+            ctx => ctx.WhenAll(
+                [
+                    () => ctx.Message<string>(msg => msg == "first"),
+                    () => ctx.Message<string>(msg => msg == "second")
+                ],
+                flush: false
+            ),
+            context
+        );
+
+        _ = stm.DeliverMessage("first");
+        while (context.RunNext()) { }
+        Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status, "the parent still waits for the second child");
+
+        // from here on the second child or the parent is about to run until the flow completes
+        _ = stm.DeliverMessage("second");
+        do
+            Assert.AreNotEqual(StateMachineStatus.Quiescent, stm.Status);
+        while (context.RunNext());
+
+        Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
+        stm.Dispose();
+    }
+
+    private static StateMachine<object, string, string> StartWithoutContinuations(Func<Context, Task> wait, ManualSynchronizationContext? context = null)
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: async (_, _, ctx) =>
@@ -49,7 +79,7 @@ public class WakeTests
         ).New();
 
         var previous = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(new NeverRunningSynchronizationContext());
+        SynchronizationContext.SetSynchronizationContext(context ?? new ManualSynchronizationContext());
         try
         {
             stm.Start(new object(), "param");
@@ -74,8 +104,21 @@ public class WakeTests
         stm.Dispose();
     }
 
-    private sealed class NeverRunningSynchronizationContext : SynchronizationContext
+    private sealed class ManualSynchronizationContext : SynchronizationContext
     {
-        public override void Post(SendOrPostCallback d, object? state) { }
+        private readonly ConcurrentQueue<Action> _continuations = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _continuations.Enqueue(() => d(state));
+
+        // false when no continuation is left. the continuation does not run on this context,
+        // so those it leads to are posted here instead of running as part of it
+        public bool RunNext()
+        {
+            if (!_continuations.TryDequeue(out var continuation))
+                return false;
+
+            continuation();
+            return true;
+        }
     }
 }
