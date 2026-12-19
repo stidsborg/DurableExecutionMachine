@@ -77,21 +77,16 @@ public class SubflowExecution
         }
     }
 
-    // with expectedEpoch, nothing changes unless it is the current WaitEpoch.
-    // a waker passes it: it resolves the wait, which starts a new WaitEpoch. a subflow that is not waiting yet stays Executing,
-    // and as its epoch has moved on, its MarkWaiting for the wait no longer applies
-    public void MarkReady(long? expectedEpoch = null)
+    // for a waker: it resolves the wait, which starts a new WaitEpoch. nothing changes unless expectedEpoch is the current WaitEpoch.
+    // a subflow that is not waiting yet stays Executing, and as its epoch has moved on, its MarkWaiting for the wait no longer applies
+    public void MarkReady(long expectedEpoch)
     {
         lock (_lock)
         {
-            if (expectedEpoch.HasValue)
-            {
-                if (expectedEpoch.Value != _waitEpoch)
-                    return;
+            if (expectedEpoch != _waitEpoch)
+                return;
 
-                _waitEpoch++;
-            }
-
+            _waitEpoch++;
             _currentStatus = _currentStatus switch
             {
                 Executing => Executing,
@@ -104,41 +99,21 @@ public class SubflowExecution
         }
     }
 
-    public Task Wait(Func<bool> condition)
-    {
-        lock (_lock)
-        {
-            _currentStatus = Waiting;
-        }
-
-        return Task.CompletedTask;
-    }
-
-    public Task WaitingFor(Task task)
-    {
-        lock (_lock)
-        {
-            _currentStatus = Waiting;
-        }
-
-        return Task.CompletedTask;
-    }
-
     // ends a wait begun with MarkWaiting: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
     private async Task ResumeAfterWait()
     {
         Task released;
         lock (_lock)
         {
-            // the wait is over, so the subflow is ready, but held while a suspension is requested.
-            // a subflow that a release has already handed over is Executing, which MarkReady leaves as it is, and it is not held again
-            MarkReady();
+            // a subflow that is already Executing, e.g. as a release has handed it over, is not held again
             if (!_suspensionBarrier.IsRequested || _currentStatus == Executing)
             {
                 MarkExecuting();
                 return;
             }
 
+            // the wait is over, so the subflow is ready, but held while a suspension is requested
+            _currentStatus = Ready;
             released = _suspensionBarrier.Released();
         }
 

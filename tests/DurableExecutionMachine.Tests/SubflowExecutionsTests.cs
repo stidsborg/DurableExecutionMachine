@@ -96,7 +96,6 @@ public class SubflowExecutionsTests
         var epoch = subflow.WaitEpoch;
 
         subflow.MarkWaiting(expectedEpoch: epoch);
-        subflow.MarkReady();
         Assert.AreEqual(epoch, subflow.WaitEpoch, "the wait belongs to the stretch that ends with it");
 
         subflow.MarkExecuting();
