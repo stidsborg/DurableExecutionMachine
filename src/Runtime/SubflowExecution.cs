@@ -51,12 +51,12 @@ public class SubflowExecution
     }
 
     // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended.
-    // with expectedVersion, nothing changes unless it is the current Version
-    public void MarkWaiting(long? expectedVersion = null)
+    // nothing changes unless expectedVersion is the current Version
+    public void MarkWaiting(long expectedVersion)
     {
         lock (_lock)
         {
-            if (expectedVersion is { } version && version != _version)
+            if (expectedVersion != _version)
                 return;
 
             _currentStatus = Waiting;
@@ -65,15 +65,11 @@ public class SubflowExecution
         _subflowExecutions.SignalIfAllSuspended();
     }
 
-    // the subflow runs again after a wait, which starts a new Version.
-    // with expectedVersion, nothing changes unless it is the current Version
-    public void MarkExecuting(long? expectedVersion = null)
+    // the subflow runs again after a wait, which starts a new Version
+    public void MarkExecuting()
     {
         lock (_lock)
         {
-            if (expectedVersion is { } version && version != _version)
-                return;
-
             if (_currentStatus != Executing)
                 _version++;
 
@@ -174,37 +170,10 @@ public class SubflowExecution
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
-    // a task that has already completed is no wait: the caller stays running, unless a suspension is requested.
-    // with version, the Version taken before the task's wakers were set up, the caller does not wait if a waker already came
-    internal async Task SuspendedWhile(Task task, long? version = null)
+    // version is the Version taken before the task's wakers were set up. if a waker already came, the caller does not wait:
+    // it stays running, even if a suspension is requested
+    internal async Task<T> SuspendedWhile<T>(Task<T> task, long version)
     {
-        if (task.IsCompleted)
-        {
-            await SuspendIfNeeded();
-            await task; // rethrows if the task failed or was cancelled
-            return;
-        }
-
-        lock (_lock)
-            MarkWaiting(expectedVersion: version);
-        try
-        {
-            await task;
-        }
-        finally
-        {
-            await ResumeAfterWait();
-        }
-    }
-
-    internal async Task<T> SuspendedWhile<T>(Task<T> task, long? version = null)
-    {
-        if (task.IsCompleted)
-        {
-            await SuspendIfNeeded();
-            return await task;
-        }
-
         lock (_lock)
             MarkWaiting(expectedVersion: version);
         try
