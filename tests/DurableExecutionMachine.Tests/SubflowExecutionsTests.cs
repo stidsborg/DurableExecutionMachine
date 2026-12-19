@@ -6,35 +6,35 @@ namespace DurableExecutionMachine.Tests;
 public class SubflowExecutionsTests
 {
     [TestMethod]
-    public async Task SuspendedWhile_CompletedTask_KeepsTheCallerRunning()
+    public async Task SuspendedWhile_KeepsTheCallerRunning_WhenAWakerAlreadyCame()
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
+        var version = subflow.Version;
 
-        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5)));
-        await subflow.SuspendedWhile(Task.CompletedTask);
+        subflow.MarkReady(expectedVersion: version);
+        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), version));
 
         Assert.IsFalse(allSuspended.IsCompleted, "the caller never waited, so it never counted as suspended");
         Assert.AreEqual(1, subflowExecutions.Running);
     }
 
     [TestMethod]
-    public async Task SuspendedWhile_CompletedTask_IsHeldByARequestedSuspension()
+    public async Task SuspendedWhile_IsNotHeldByARequestedSuspension_WhenAWakerAlreadyCame()
     {
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
+        var version = subflow.Version;
 
         subflowExecutions.RequestSuspension();
-        var wait = subflow.SuspendedWhile(Task.FromResult(5));
+        var allSuspended = subflowExecutions.WaitForAllSuspended();
+        subflow.MarkReady(expectedVersion: version);
 
-        await subflowExecutions.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.IsFalse(wait.IsCompleted, "the caller is held by the suspension");
-
-        subflowExecutions.Release();
-        Assert.AreEqual(5, await wait.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual(5, await subflow.SuspendedWhile(Task.FromResult(5), version).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.IsFalse(allSuspended.IsCompleted, "the caller runs to its next wait before the suspension completes");
         Assert.AreEqual(1, subflowExecutions.Running);
     }
 
@@ -46,13 +46,13 @@ public class SubflowExecutionsTests
         var first = subflowExecutions.Started();
         var second = subflowExecutions.Started();
 
-        var waited = new TaskCompletionSource();
-        var wait = second.SuspendedWhile(waited.Task);
+        var waited = new TaskCompletionSource<int>();
+        var wait = second.SuspendedWhile(waited.Task, second.Version);
 
         Assert.AreEqual(2, subflowExecutions.Total);
         Assert.AreEqual(1, subflowExecutions.Running);
 
-        waited.SetResult();
+        waited.SetResult(5);
         await wait.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(2, subflowExecutions.Running);
 
@@ -68,9 +68,13 @@ public class SubflowExecutionsTests
         using var timeoutsManager = new TimeoutsManager();
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
+        var version = subflow.Version;
 
         subflowExecutions.RequestSuspension();
-        var wait = subflow.SuspendedWhile(Task.FromResult(5));
+        var waited = new TaskCompletionSource<int>();
+        var wait = subflow.SuspendedWhile(waited.Task, version);
+        subflow.MarkReady(expectedVersion: version);
+        waited.SetResult(5);
         await subflowExecutions.WaitForAllSuspended().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(SubflowExecutionStatus.Ready, subflow.CurrentStatus);
 

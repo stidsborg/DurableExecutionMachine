@@ -174,37 +174,10 @@ public class SubflowExecution
     }
 
     // the caller counts as suspended while it waits, so a suspension can complete in the meantime.
-    // a task that has already completed is no wait: the caller stays running, unless a suspension is requested.
-    // with version, the Version taken before the task's wakers were set up, the caller does not wait if a waker already came
-    internal async Task SuspendedWhile(Task task, long? version = null)
+    // version is the Version taken before the task's wakers were set up. if a waker already came, the caller does not wait:
+    // it stays running, even if a suspension is requested
+    internal async Task<T> SuspendedWhile<T>(Task<T> task, long version)
     {
-        if (task.IsCompleted)
-        {
-            await SuspendIfNeeded();
-            await task; // rethrows if the task failed or was cancelled
-            return;
-        }
-
-        lock (_lock)
-            MarkWaiting(expectedVersion: version);
-        try
-        {
-            await task;
-        }
-        finally
-        {
-            await ResumeAfterWait();
-        }
-    }
-
-    internal async Task<T> SuspendedWhile<T>(Task<T> task, long? version = null)
-    {
-        if (task.IsCompleted)
-        {
-            await SuspendIfNeeded();
-            return await task;
-        }
-
         lock (_lock)
             MarkWaiting(expectedVersion: version);
         try
