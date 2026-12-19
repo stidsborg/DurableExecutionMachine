@@ -150,21 +150,23 @@ internal class Messages
                 if (!Safe.Try(() => subscription.Filter(message), onError: _ => false))
                     continue;
 
-                // moving the message from the inbox to the subscription is atomic with respect to flushes.
-                // the subscription is still there, as it is only removed under the same lock
                 Resolve(
                     subscription.MessageId,
-                    storeResult: () =>
-                    {
-                        _states.SetState(subscription.MessageId, message, message.GetType(), removeDescendants: false);
-                        _states.Remove(_messagesExecutionScope.CreateChild(number));
-                    },
+                    storeResult: () => MoveFromInbox(number, message, toMessageId: subscription.MessageId),
                     complete: () => subscription.CompletionSource.SetResult(message)
                 );
-                _inbox.Remove(number);
                 break;
             }
         }
+    }
+
+    // moves the message from the inbox to the wait it is handed to, where the wait finds it on replay.
+    // called by Resolve with the states locked, so every flush or serialization sees the message in exactly one of the two places
+    private void MoveFromInbox(int number, object message, ExecutionScopeId toMessageId)
+    {
+        _states.SetState(toMessageId, message, message.GetType(), removeDescendants: false);
+        _states.Remove(_messagesExecutionScope.CreateChild(number));
+        _inbox.Remove(number);
     }
 
     // the message is in states when this returns, so every later flush or serialization of the machine contains it, in the inbox or at the wait it was handed to.
