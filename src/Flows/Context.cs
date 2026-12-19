@@ -1,5 +1,6 @@
 using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
+using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Flows;
 
@@ -178,7 +179,9 @@ public class Context
                                 winnerIndex = index;
                                 // stored before the losers are cancelled, so a restart during the join cancels them again
                                 _states.SetState(winnerIndexId, index, typeof(int), removeDescendants: false);
-                                CancelLosers(cancellation);
+                                // not CancelAsync, which returns before the token's callbacks have run: they mark the losers ready, which must happen while the winner still counts.
+                                // callbacks the flow registered on the token may throw, after all of them have run. thrown away like the losers' other exceptions
+                                Safe.Try(() => cancellation.Cancel());
                             }
 
                             if (Interlocked.Decrement(ref remaining) == 0)
@@ -200,19 +203,6 @@ public class Context
 
             return await tasks[winnerIndex];
         }, flush);
-    }
-
-    // not CancelAsync, which returns before the token's callbacks have run: they mark the losers ready, which must happen while the winner still counts
-    private static void CancelLosers(CancellationTokenSource cancellation)
-    {
-        try
-        {
-            cancellation.Cancel();
-        }
-        catch
-        {
-            // thrown by callbacks the flow registered on the token, after all of them have run. thrown away like the losers' other exceptions
-        }
     }
 
     // without a timeout the flow waits until a matching message arrives, so the result is never null.

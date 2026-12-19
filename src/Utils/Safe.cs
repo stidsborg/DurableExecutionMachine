@@ -13,4 +13,17 @@ internal static class Safe
             return onError(ex);
         }
     }
+
+    // an exception is thrown away
+    public static void Try(Action f)
+    {
+        try
+        {
+            f();
+        }
+        catch
+        {
+            // ignored
+        }
+    }
 }
