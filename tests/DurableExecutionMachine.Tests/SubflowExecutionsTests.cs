@@ -95,7 +95,7 @@ public class SubflowExecutionsTests
         var subflow = subflowExecutions.Started();
         var version = subflow.Version;
 
-        subflow.MarkWaiting();
+        subflow.MarkWaiting(expectedVersion: version);
         subflow.MarkReady();
         Assert.AreEqual(version, subflow.Version, "the wait belongs to the stretch that ends with it");
 
@@ -113,13 +113,11 @@ public class SubflowExecutionsTests
         var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
         var subflow = subflowExecutions.Started();
         var earlier = subflow.Version;
-        subflow.MarkWaiting();
+        subflow.MarkWaiting(expectedVersion: earlier);
         subflow.MarkExecuting();
-        subflow.MarkWaiting();
+        subflow.MarkWaiting(expectedVersion: subflow.Version);
 
         subflow.MarkReady(expectedVersion: earlier);
-        Assert.AreEqual(SubflowExecutionStatus.Waiting, subflow.CurrentStatus);
-        subflow.MarkExecuting(expectedVersion: earlier);
         Assert.AreEqual(SubflowExecutionStatus.Waiting, subflow.CurrentStatus);
 
         subflow.MarkReady(expectedVersion: subflow.Version);

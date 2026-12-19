@@ -51,12 +51,12 @@ public class SubflowExecution
     }
 
     // the subflow is at a wait. it no longer counts as running, which may signal the waiters of WaitForAllSuspended.
-    // with expectedVersion, nothing changes unless it is the current Version
-    public void MarkWaiting(long? expectedVersion = null)
+    // nothing changes unless expectedVersion is the current Version
+    public void MarkWaiting(long expectedVersion)
     {
         lock (_lock)
         {
-            if (expectedVersion is { } version && version != _version)
+            if (expectedVersion != _version)
                 return;
 
             _currentStatus = Waiting;
@@ -65,15 +65,11 @@ public class SubflowExecution
         _subflowExecutions.SignalIfAllSuspended();
     }
 
-    // the subflow runs again after a wait, which starts a new Version.
-    // with expectedVersion, nothing changes unless it is the current Version
-    public void MarkExecuting(long? expectedVersion = null)
+    // the subflow runs again after a wait, which starts a new Version
+    public void MarkExecuting()
     {
         lock (_lock)
         {
-            if (expectedVersion is { } version && version != _version)
-                return;
-
             if (_currentStatus != Executing)
                 _version++;
 
