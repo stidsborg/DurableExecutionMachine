@@ -12,7 +12,7 @@ The rules below rely on this; flow code that breaks it is covered in ASSUMPTIONS
 ## A wait's wakers mark the subflow Ready before they complete the wait
 
 A waker is a callback that resolves a wait: a message delivery, a timeout, a cancellation or, for the join of
-`Context.WhenAll`, the last child to complete. A wait is set up in this order:
+`Context.WhenAll` and `Context.WhenAny`, the last child to complete. A wait is set up in this order:
 
 1. Read the subflow's `Version` while it is Executing, before any waker is set up.
 2. Set up the wakers. Each one keeps that version.
@@ -20,8 +20,8 @@ A waker is a callback that resolves a wait: a message delivery, a timeout, a can
 
 Each waker calls `MarkReady(expectedVersion: version)` before it completes the wait's task. For a timeout,
 `TimeoutsManager` makes that call when the timeout fires, before it calls the timeout's callback. The last child of a
-`Context.WhenAll` makes it before the child is removed from `SubflowExecutions`, so the parent or the child always
-counts as running. This gives:
+join makes it before the child is removed from `SubflowExecutions`, so the parent or the child always counts as running.
+This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
@@ -33,9 +33,9 @@ counts as running. This gives:
   before the subflow can set up its next wait. Removing a waker does not stop a call that is already under way
   (`TimeoutsManager` calls a fired timeout's callback outside its lock), which is why this matters.
 
-Known gap: `Context.WhenAny` does not follow this rule yet, neither when it waits for the winner nor when it joins the
-losers. The parent waits without a version, and the child that ends the wait does not mark the parent Ready, so the
-machine can look quiescent for a moment while the parent is about to run.
+The parent of a `Context.WhenAny` does not wait for the winner, only for the join. The first child to complete stores
+itself as the winner and cancels the losers, before it is removed from `SubflowExecutions`. The cancellation marks the
+losers' waits Ready before it returns, so here too a subflow that is about to run always counts as running.
 
 ## The version only moves forward
 
