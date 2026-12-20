@@ -57,4 +57,61 @@ public class ResumeAtTests
         Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status, "the ready subflow is held by the suspension");
         stm.Dispose();
     }
+
+    [TestMethod]
+    public async Task ResumeAt_IsNow_WhenASubflowWaitsForTheSync_AndAnotherForADelay()
+    {
+        var stm = new StateMachineFactory<object, string, string>(
+            startFlow: async (_, _, ctx) =>
+            {
+                await ctx.WhenAll<string>([
+                    async () =>
+                    {
+                        await ctx.Delay(TimeSpan.FromHours(1));
+                        return "delayed";
+                    },
+                    () => ctx.Capture(() => "captured")
+                ]);
+                return "done";
+            }
+        ).New();
+        stm.Start(new object(), "param");
+        var (_, syncRequested) = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(syncRequested);
+
+        var resumeAt = stm.StartSync().ResumeAt;
+
+        Assert.IsNotNull(resumeAt);
+        Assert.IsTrue(resumeAt.Value <= DateTime.UtcNow, "the syncing subflow, not the delay, tells the host to resume now");
+        stm.Dispose();
+    }
+
+    [TestMethod]
+    public void ResumeAt_IsNow_WhenASubflowIsExecuting()
+    {
+        var work = new TaskCompletionSource<string>();
+        var stm = new StateMachineFactory<object, string, string>(
+            startFlow: (_, _, ctx) => ctx.Capture(() => work.Task)
+        ).New();
+        stm.Start(new object(), "param");
+
+        var resumeAt = stm.Serialize().ResumeAt;
+
+        Assert.IsNotNull(resumeAt);
+        Assert.IsTrue(resumeAt.Value <= DateTime.UtcNow);
+        stm.Dispose();
+    }
+
+    [TestMethod]
+    public async Task ResumeAt_IsNull_WhenTheFlowHasCompleted()
+    {
+        var stm = new StateMachineFactory<object, string, string>(
+            startFlow: (_, _, _) => Task.FromResult("done")
+        ).New();
+        stm.Start(new object(), "param");
+        await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.IsNull(stm.Serialize().ResumeAt);
+        stm.Dispose();
+    }
 }

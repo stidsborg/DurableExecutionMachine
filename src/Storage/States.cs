@@ -196,10 +196,11 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     {
         lock (_lock)
         {
-            // a wait's subflow is marked ready and its timeout removed in one step under the same lock (see Messages.Resolve), so the two together miss neither
+            // the statuses are read before the timeouts: a subflow registers its timeout before it is waiting, so the timeout of one seen waiting is registered.
+            // a wait's subflow is marked ready and its timeout removed in one step under the same lock (see Messages.Resolve), so the timeout is still there when read
+            var allWaiting = SubflowExecutions.Count(status => status != SubflowExecutionStatus.Waiting) == 0;
             var minimumTimeout = TimeoutsManager.MinimumTimeout;
-            var anyReady = SubflowExecutions.Count(status => status == SubflowExecutionStatus.Ready) > 0;
-            return new SerializedStateMachine(GetBytes(), ResumeAt: anyReady ? DateTime.UtcNow : minimumTimeout);
+            return new SerializedStateMachine(GetBytes(), ResumeAt: allWaiting ? minimumTimeout : DateTime.UtcNow);
         }
     }
 

@@ -336,6 +336,31 @@ public class MessagesTests
         }
     }
 
+    [TestMethod]
+    public async Task Serialize_AlwaysHasAResumeAt_WhileASubflowStartsToWaitWithATimeout()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var (timeoutsManager, _, states, messages) = NewMessages();
+            var messageId = new ExecutionScopeId("0");
+
+            var subscribed = Task.Run(() =>
+            {
+                _ = messages.Subscribe(filter: _ => true, messageId, timeoutId: messageId.CreateChild(0), timeout: DateTime.UtcNow.AddHours(1));
+            });
+            bool done;
+            do
+            {
+                done = subscribed.IsCompleted;
+                Assert.IsNotNull(states.Serialize().ResumeAt, "the subflow is executing until its timeout is registered");
+            }
+            while (!done);
+
+            await subscribed;
+            timeoutsManager.Dispose();
+        }
+    }
+
     private static (TimeoutsManager, SubflowExecutions, States, Messages) NewMessages()
     {
         var timeoutsManager = new TimeoutsManager();
