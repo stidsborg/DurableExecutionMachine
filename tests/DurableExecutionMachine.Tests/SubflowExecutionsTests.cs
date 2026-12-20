@@ -9,7 +9,7 @@ public class SubflowExecutionsTests
     public async Task SuspendedWhile_KeepsTheCallerRunning_WhenAWakerAlreadyCame()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
         var epoch = subflow.WaitEpoch;
@@ -25,7 +25,7 @@ public class SubflowExecutionsTests
     public async Task SuspendedWhile_IsNotHeldByARequestedSuspension_WhenAWakerAlreadyCame()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var epoch = subflow.WaitEpoch;
 
@@ -42,7 +42,7 @@ public class SubflowExecutionsTests
     public async Task SuspendedSubflow_CountsInTotal_ButNotInRunning()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var first = subflowExecutions.Started();
         var second = subflowExecutions.Started();
 
@@ -66,7 +66,7 @@ public class SubflowExecutionsTests
     public async Task Release_HandsReadySubflowOver_EvenIfASuspensionIsRequestedRightAfter()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var epoch = subflow.WaitEpoch;
 
@@ -91,7 +91,7 @@ public class SubflowExecutionsTests
     public void WaitEpoch_Changes_OnlyWhenTheSubflowRunsAgainAfterAWait()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var epoch = subflow.WaitEpoch;
 
@@ -109,7 +109,7 @@ public class SubflowExecutionsTests
     public void MarkMethods_WithAnEarlierEpoch_ChangeNothing()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var earlier = subflow.WaitEpoch;
         subflow.MarkWaiting(expectedEpoch: earlier);
@@ -129,7 +129,7 @@ public class SubflowExecutionsTests
     public void MarkReady_WithTheCurrentEpoch_StartsANewEpoch_SoOnlyTheFirstWakerApplies()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var epoch = subflow.WaitEpoch;
         subflow.MarkWaiting(expectedEpoch: epoch);
@@ -146,7 +146,7 @@ public class SubflowExecutionsTests
     public void Waker_BeforeTheSubflowIsWaiting_KeepsItRunning()
     {
         using var timeoutsManager = new TimeoutsManager();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, new SyncBarrier());
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, new HostBridge());
         var subflow = subflowExecutions.Started();
         var allSuspended = subflowExecutions.WaitForAllSuspended();
         var epoch = subflow.WaitEpoch;

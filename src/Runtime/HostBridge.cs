@@ -1,15 +1,16 @@
 namespace DurableExecutionMachine.Runtime;
 
-// lets a subflow wait until its current state has been persisted.
+// connects the machine to its host: a subflow requests a sync, which wakes the host, and waits until the host has persisted its current state.
 // the host calls SyncStarted before it snapshots the state and SyncCompleted once the snapshot is persisted.
 // the host must call them alternately and never concurrently, and Dispose neither concurrently with them
-internal sealed class SyncBarrier
+internal sealed class HostBridge
 {
     private readonly Lock _lock = new();
     private readonly SyncSlot _nextSync = new();
     private TaskCompletionSource? _syncing;
 
-    // completed while a sync is requested that no started sync covers
+    // wakes the host when a sync is requested, see SyncRequested.
+    // replaced by a new one when a sync starts, as that sync covers every request made so far
     private TaskCompletionSource _requested = NewTcs();
 
     // true exactly while _requested is completed. written under the lock, read without it
@@ -19,8 +20,9 @@ internal sealed class SyncBarrier
     // set once the host gives up on the machine. written and read under the lock
     private bool _disposed;
 
-    // requests a sync and waits for it, see NextSync
-    public Task Sync()
+    // requests a sync, which wakes the host, and waits for it, see NextSync.
+    // both in one step: a sync started in between would cover the request, and the wait would be for a later one that nobody requested
+    public Task RequestSync()
     {
         lock (_lock)
         {
@@ -87,12 +89,12 @@ internal sealed class SyncBarrier
             next = _nextSync.Take();
         }
 
-        var disposed = new ObjectDisposedException(nameof(SyncBarrier));
+        var disposed = new ObjectDisposedException(nameof(HostBridge));
         syncing?.SetException(disposed);
         next.SetException(disposed);
     }
 
-    private Task Disposed() => Task.FromException(new ObjectDisposedException(nameof(SyncBarrier)));
+    private Task Disposed() => Task.FromException(new ObjectDisposedException(nameof(HostBridge)));
 
     private static TaskCompletionSource NewTcs() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

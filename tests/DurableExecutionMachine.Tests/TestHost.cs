@@ -24,20 +24,20 @@ internal static class TestHost
         }
     }
 
-    // a bare States wired as StateMachineFactory wires one: its SubflowExecutions share its TimeoutsManager and SyncBarrier
+    // a bare States wired as StateMachineFactory wires one: its SubflowExecutions share its TimeoutsManager and HostBridge
     public static States NewStates(TimeoutsManager? timeoutsManager = null)
     {
         timeoutsManager ??= new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        return new States(new SubflowExecutions(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        return new States(new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
     }
 
     // as NewStates, restored from the bytes of an earlier run
     public static States DeserializeStates(byte[] bytes)
     {
         var timeoutsManager = new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        return States.Deserialize(bytes, new SubflowExecutions(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        return States.Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
     }
 
     // for tests that drive a bare States: syncs in the background whenever a sync is requested, for as long as the states live
