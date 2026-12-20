@@ -9,19 +9,17 @@ public class SubflowExecution
     private long _waitEpoch;
     // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
+    // shared by all the subflows of the state machine: a held subflow waits for the suspension to be released
     private readonly HostBridge _hostBridge;
-    // shared by all the subflows of the state machine: a held subflow waits for the suspension to be lifted
-    private readonly SuspensionBarrier _suspensionBarrier;
     private readonly TimeoutsManager _timeoutsManager;
     // the lock of the SubflowExecutions the subflow is in, shared by all its subflows
     private readonly Lock _lock;
 
-    internal SubflowExecution(SubflowExecutions subflowExecutions, HostBridge hostBridge, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
+    internal SubflowExecution(SubflowExecutions subflowExecutions, HostBridge hostBridge, TimeoutsManager timeoutsManager)
     {
         _subflowExecutions = subflowExecutions;
         _lock = subflowExecutions.Lock;
         _hostBridge = hostBridge;
-        _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
     }
 
@@ -106,7 +104,7 @@ public class SubflowExecution
         lock (_lock)
         {
             // a subflow that is already Executing, e.g. as a release has handed it over, is not held again
-            if (!_suspensionBarrier.IsRequested || _currentStatus == Executing)
+            if (!_hostBridge.IsSuspensionRequested || _currentStatus == Executing)
             {
                 MarkExecuting();
                 return;
@@ -114,7 +112,7 @@ public class SubflowExecution
 
             // the wait is over, so the subflow is ready, but held while a suspension is requested
             _currentStatus = Ready;
-            released = _suspensionBarrier.Released();
+            released = _hostBridge.SuspensionReleased();
         }
 
         // the release that completes this has handed the subflow over (see SubflowExecutions.Release), so it runs even if a suspension is requested again first
@@ -127,7 +125,7 @@ public class SubflowExecution
         Task released;
         lock (_lock)
         {
-            if (!_suspensionBarrier.IsRequested)
+            if (!_hostBridge.IsSuspensionRequested)
             {
                 // decided not held, and running, in one step: a suspension requested from now on counts this subflow as running
                 MarkExecuting();
@@ -136,7 +134,7 @@ public class SubflowExecution
 
             // held at once: a Ready subflow does not count as running while a suspension is requested, which may signal the waiters of WaitForAllSuspended
             _currentStatus = Ready;
-            released = _suspensionBarrier.Released();
+            released = _hostBridge.SuspensionReleased();
             _subflowExecutions.SignalIfAllSuspended();
         }
 

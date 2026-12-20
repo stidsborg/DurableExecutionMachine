@@ -89,6 +89,39 @@ public class HostBridgeTests
     }
 
     [TestMethod]
+    public void NextQuiescence_CompletesAtTheNextSignal_NotAnEarlierOne()
+    {
+        var hostBridge = new HostBridge();
+        hostBridge.SignalQuiescent();
+
+        var first = hostBridge.NextQuiescence();
+        Assert.IsFalse(first.IsCompleted);
+
+        hostBridge.SignalQuiescent();
+        Assert.IsTrue(first.IsCompleted);
+        Assert.IsFalse(hostBridge.NextQuiescence().IsCompleted);
+    }
+
+    [TestMethod]
+    public void SuspensionReleased_CompletesWhenItsSuspensionIsReleased_AndNotTheNextOnes()
+    {
+        var hostBridge = new HostBridge();
+        Assert.IsFalse(hostBridge.IsSuspensionRequested);
+
+        hostBridge.RequestSuspension();
+        var first = hostBridge.SuspensionReleased();
+        Assert.IsTrue(hostBridge.IsSuspensionRequested);
+        Assert.IsFalse(first.IsCompleted);
+
+        hostBridge.ReleaseSuspension();
+        Assert.IsFalse(hostBridge.IsSuspensionRequested);
+        Assert.IsTrue(first.IsCompleted);
+
+        hostBridge.RequestSuspension();
+        Assert.IsFalse(hostBridge.SuspensionReleased().IsCompleted);
+    }
+
+    [TestMethod]
     public void Dispose_FailsTheSyncInProgress_AndTheNextSync()
     {
         var hostBridge = new HostBridge();
