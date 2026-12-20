@@ -25,6 +25,8 @@ This gives:
 
 - The subflow is never seen Waiting once its wait is resolved: the waker makes it Ready first. So the host never
   treats the machine as quiescent, or snapshots it as waiting, while it is about to run.
+- The host is told of every wake-up: `MarkReady` on a Waiting subflow completes `StateMachine.SubflowReady`. A waker that
+  completed the wait without calling it would leave the host waiting.
 - Only the first waker applies. In `Messages.Resolve` it removes the subscription, so the others return before they
   reach `MarkReady`. `MarkReady` also moves the epoch on, so a second call for the same wait would change nothing.
 - A waker that comes before the subflow is Waiting leaves it Executing, and as the epoch has moved on, the wait's

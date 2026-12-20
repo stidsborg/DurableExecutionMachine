@@ -145,4 +145,17 @@ public class SubflowExecutions
             return _hostBridge.NextQuiescence();
         }
     }
+
+    // completes when not every subflow is Waiting, at once if that already holds, so a subflow that became ready before this call is not missed.
+    // also at once when there are no subflows, as none will become ready
+    internal Task WaitForReady()
+    {
+        lock (Lock)
+        {
+            if (_executions.Count == 0 || Count(status => status != Waiting) > 0)
+                return Task.CompletedTask;
+
+            return _hostBridge.NextReady();
+        }
+    }
 }

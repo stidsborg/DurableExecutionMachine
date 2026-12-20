@@ -103,6 +103,20 @@ public class HostBridgeTests
     }
 
     [TestMethod]
+    public void NextReady_CompletesAtTheNextSignal_NotAnEarlierOne()
+    {
+        var hostBridge = new HostBridge();
+        hostBridge.SignalReady();
+
+        var first = hostBridge.NextReady();
+        Assert.IsFalse(first.IsCompleted);
+
+        hostBridge.SignalReady();
+        Assert.IsTrue(first.IsCompleted);
+        Assert.IsFalse(hostBridge.NextReady().IsCompleted);
+    }
+
+    [TestMethod]
     public void SuspensionReleased_CompletesWhenItsSuspensionIsReleased_AndNotTheNextOnes()
     {
         var hostBridge = new HostBridge();

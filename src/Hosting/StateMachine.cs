@@ -79,6 +79,15 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     public Task Quiescence() => _subflowExecutions.WaitForAllSuspended();
 
     /// <summary>
+    /// Completes when a waiting subflow becomes ready, i.e. when a message, a timeout or a cancellation ends its wait.
+    /// Completes at once if a subflow is already ready or running, or if the flow has completed.
+    /// The host awaits it on a machine it keeps in memory after <see cref="Quiescence"/> or <see cref="Suspend"/>:
+    /// a suspended machine holds the ready subflow until the host calls <see cref="ResumeAfterSuspend"/>. Otherwise the subflow runs by itself,
+    /// and the host goes back to <see cref="NextQuiescenceOrSync"/>. The subflow may already have reached its next wait by then.
+    /// </summary>
+    public Task SubflowReady() => _subflowExecutions.WaitForReady();
+
+    /// <summary>
     /// Completes when no subflow is running (see <see cref="Quiescence"/>) or a sync is requested that the last started sync doesn't cover.
     /// Completes at once if either already holds.
     /// The host calls it repeatedly: on a sync request it syncs (<see cref="StartSync"/>, persist, <see cref="CompleteSync"/>),

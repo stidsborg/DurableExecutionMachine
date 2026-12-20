@@ -5,8 +5,9 @@ namespace DurableExecutionMachine.Runtime;
 // the host calls SyncStarted before it snapshots the state and SyncCompleted once the snapshot is persisted.
 // the host must call them alternately and never concurrently, and Dispose neither concurrently with them.
 // quiescence: the host waits until no subflow is running.
+// ready: the host waits until a waiting subflow's wait is over, so the machine has something to run again.
 // suspension: the host requests one, which holds the subflows whose wait is over until the host releases it.
-// the bridge does not know the subflows: SubflowExecutions decides when none are running. the quiescence and suspension members are called
+// the bridge does not know the subflows: SubflowExecutions decides when none are running. the quiescence, ready and suspension members are called
 // with the SubflowExecutions' lock held, so whether a suspension is requested and every subflow's status are read in one step.
 // the bridge's own lock is taken inside that one, never the other way around, so the two cannot deadlock
 internal sealed class HostBridge
@@ -25,6 +26,9 @@ internal sealed class HostBridge
 
     // the waiters of NextQuiescence. created by the first one. completed and dropped when signalled, so a later wait waits for the next quiescence
     private TaskCompletionSource? _quiescent;
+
+    // the waiters of NextReady. created by the first one. completed and dropped when signalled, so a later wait waits for the next ready subflow
+    private TaskCompletionSource? _ready;
 
     private bool _isSuspensionRequested;
     // completes when the current suspension is released. while none is requested, it is the next suspension's
@@ -99,6 +103,26 @@ internal sealed class HostBridge
         {
             _quiescent?.SetResult();
             _quiescent = null;
+        }
+    }
+
+    // completes at the next SignalReady
+    public Task NextReady()
+    {
+        lock (_lock)
+        {
+            _ready ??= NewTcs();
+            return _ready.Task;
+        }
+    }
+
+    // a waiting subflow's wait is over: the current waiters of NextReady continue
+    public void SignalReady()
+    {
+        lock (_lock)
+        {
+            _ready?.SetResult();
+            _ready = null;
         }
     }
 

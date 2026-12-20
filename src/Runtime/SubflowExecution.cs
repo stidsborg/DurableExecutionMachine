@@ -76,13 +76,17 @@ public class SubflowExecution
     }
 
     // for a waker: it resolves the wait, which starts a new WaitEpoch. nothing changes unless expectedEpoch is the current WaitEpoch.
-    // a subflow that is not waiting yet stays Executing, and as its epoch has moved on, its MarkWaiting for the wait no longer applies
+    // a subflow that is not waiting yet stays Executing, and as its epoch has moved on, its MarkWaiting for the wait no longer applies.
+    // every wait ends here, so this is where the waiters of WaitForReady are signalled
     public void MarkReady(long expectedEpoch)
     {
         lock (_lock)
         {
             if (expectedEpoch != _waitEpoch)
                 return;
+
+            if (_currentStatus == Waiting)
+                _hostBridge.SignalReady();
 
             _waitEpoch++;
             _currentStatus = _currentStatus switch
