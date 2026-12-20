@@ -2,6 +2,7 @@ namespace DurableExecutionMachine.Runtime;
 
 // connects the machine to its host: the signals between the two, in both directions.
 // sync: a subflow requests a sync, which wakes the host, and waits until the host has persisted its current state.
+// a delivery waits for a sync too, but outside the machine, so it is told when the bridge is disposed, while a subflow is not.
 // the host calls SyncStarted before it snapshots the state and SyncCompleted once the snapshot is persisted.
 // the host must call them alternately and never concurrently, and Dispose neither concurrently with them.
 // quiescence: the host waits until no subflow is running.
@@ -12,8 +13,12 @@ namespace DurableExecutionMachine.Runtime;
 internal sealed class HostBridge
 {
     private readonly Lock _lock = new();
+    // the subflows waiting for a sync: for the next one, and for the one in progress
     private readonly SyncSlot _nextSync = new();
     private TaskCompletionSource? _syncing;
+    // the same for the deliveries
+    private readonly SyncSlot _nextDeliverySync = new();
+    private TaskCompletionSource? _deliverySyncing;
 
     // wakes the host when a sync is requested, see SyncRequested.
     // replaced by a new one when a sync starts, as that sync covers every request made so far
@@ -33,27 +38,24 @@ internal sealed class HostBridge
     // set once the host gives up on the machine. written and read under the lock
     private bool _disposed;
 
-    // requests a sync, which wakes the host, and waits for it, see NextSync.
+    // requests a sync, which wakes the host, and waits for it. for the subflows: once disposed, the wait never ends.
+    // a sync already in progress may have snapshotted the state before this call, so wait for the next one.
     // both in one step: a sync started in between would cover the request, and the wait would be for a later one that nobody requested
     public Task RequestSync()
     {
         lock (_lock)
         {
-            if (_disposed)
-                return Disposed();
-
             _syncRequested.TrySetResult();
             _isSyncRequested = true;
             return _nextSync.Wait();
         }
     }
 
-    // waits for the next sync without requesting one.
-    // a sync already in progress may have snapshotted the state before this call, so wait for the next one
+    // waits for the next sync, as RequestSync does, but without requesting one. for the deliveries: once disposed, the wait fails
     public Task NextSync()
     {
         lock (_lock)
-            return _disposed ? Disposed() : _nextSync.Wait();
+            return _disposed ? Disposed() : _nextDeliverySync.Wait();
     }
 
     // completes when a sync is requested, or at once if one already is
@@ -69,6 +71,7 @@ internal sealed class HostBridge
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _syncing = _nextSync.Take();
+            _deliverySyncing = _nextDeliverySync.Take();
             // the starting sync covers every request made so far
             if (_syncRequested.Task.IsCompleted)
                 _syncRequested = NewTcs();
@@ -80,6 +83,8 @@ internal sealed class HostBridge
     {
         _syncing?.SetResult();
         _syncing = null;
+        _deliverySyncing?.SetResult();
+        _deliverySyncing = null;
     }
 
     // completes at the next SignalQuiescent
@@ -136,29 +141,28 @@ internal sealed class HostBridge
         }
     }
 
-    // fails the sync in progress, if any, and the next one, so everyone waiting for a sync is told at once. every later wait fails too
+    // no sync can start or complete any more. the deliveries waiting for one fail, as does every later one.
+    // the subflows waiting for one are not told: they never continue
     public void Dispose()
     {
-        TaskCompletionSource? syncing;
-        TaskCompletionSource next;
+        TaskCompletionSource? deliverySyncing;
+        TaskCompletionSource nextDeliverySync;
         lock (_lock)
         {
             if (_disposed)
                 return;
 
             _disposed = true;
-            // no sync can start any more, so none is requested
-            if (_syncRequested.Task.IsCompleted)
-                _syncRequested = NewTcs();
-            _isSyncRequested = false;
-            syncing = _syncing;
+            // dropped, so a late SyncCompleted does not let the subflows continue
             _syncing = null;
-            next = _nextSync.Take();
+            deliverySyncing = _deliverySyncing;
+            _deliverySyncing = null;
+            nextDeliverySync = _nextDeliverySync.Take();
         }
 
         var disposed = new ObjectDisposedException(nameof(HostBridge));
-        syncing?.SetException(disposed);
-        next.SetException(disposed);
+        deliverySyncing?.SetException(disposed);
+        nextDeliverySync.SetException(disposed);
     }
 
     private Task Disposed() => Task.FromException(new ObjectDisposedException(nameof(HostBridge)));

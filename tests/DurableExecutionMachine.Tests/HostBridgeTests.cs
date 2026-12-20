@@ -122,10 +122,10 @@ public class HostBridgeTests
     }
 
     [TestMethod]
-    public void Dispose_FailsTheSyncInProgress_AndTheNextSync()
+    public void Dispose_FailsTheDeliveriesWaitingForASync()
     {
         var hostBridge = new HostBridge();
-        var inProgress = hostBridge.RequestSync();
+        var inProgress = hostBridge.NextSync();
         hostBridge.SyncStarted();
         var next = hostBridge.NextSync();
 
@@ -133,17 +133,24 @@ public class HostBridgeTests
 
         Assert.IsInstanceOfType<ObjectDisposedException>(inProgress.Exception?.InnerException);
         Assert.IsInstanceOfType<ObjectDisposedException>(next.Exception?.InnerException);
+        Assert.IsInstanceOfType<ObjectDisposedException>(hostBridge.NextSync().Exception?.InnerException);
     }
 
     [TestMethod]
-    public void AfterDispose_WaitsFailAtOnce_AndSyncStartedThrows()
+    public void Dispose_LeavesTheSubflowsWaitingForASync()
     {
         var hostBridge = new HostBridge();
-        hostBridge.Dispose();
+        var inProgress = hostBridge.RequestSync();
+        hostBridge.SyncStarted();
+        var next = hostBridge.RequestSync();
 
-        Assert.IsInstanceOfType<ObjectDisposedException>(hostBridge.RequestSync().Exception?.InnerException);
-        Assert.IsInstanceOfType<ObjectDisposedException>(hostBridge.NextSync().Exception?.InnerException);
-        Assert.IsFalse(hostBridge.IsSyncRequested, "a sync after disposal is not requested");
+        hostBridge.Dispose();
+        var later = hostBridge.RequestSync();
+        hostBridge.SyncCompleted();
         Assert.ThrowsExactly<ObjectDisposedException>(hostBridge.SyncStarted);
+
+        Assert.IsFalse(inProgress.IsCompleted, "the sync in progress is not completed after disposal");
+        Assert.IsFalse(next.IsCompleted);
+        Assert.IsFalse(later.IsCompleted);
     }
 }

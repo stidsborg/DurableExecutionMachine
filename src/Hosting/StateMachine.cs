@@ -10,6 +10,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly States _states;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
+    private volatile bool _disposed;
     
     private TFlow _flow;
     private Task<TResult> _flowTask;
@@ -60,6 +61,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     public void Start(TFlow flow, TParam param)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(param);
 
         _states.SetState(_paramId, param, typeof(TParam), removeDescendants: false);
@@ -68,6 +70,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     public async Task Suspend()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _subflowExecutions.RequestSuspension();
         await _subflowExecutions.WaitForAllSuspended();
     }
@@ -111,25 +114,32 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     public void CompleteSync() => _states.CompleteSync();
 
     /// <summary>
-    /// The host gives up on the machine, e.g. when it could not persist a snapshot.
-    /// Every task waiting for a sync fails with an <see cref="ObjectDisposedException"/>: the tasks returned by <see cref="DeliverMessage"/>
-    /// and the captures waiting for their flush. A later delivery's task and a later flush fail at once, and <see cref="StartSync"/> throws.
-    /// Timeouts no longer fire. Flow code that is running is not stopped.
+    /// The host is done with the machine, e.g. at the end of its turn or when it could not persist a snapshot, and can no longer affect it:
+    /// <see cref="Start"/>, <see cref="Resume"/>, <see cref="Suspend"/>, <see cref="ResumeAfterSuspend"/> and <see cref="StartSync"/> fail with an
+    /// <see cref="ObjectDisposedException"/>, <see cref="CompleteSync"/> does nothing, and timeouts no longer fire.
+    /// The tasks returned by <see cref="DeliverMessage"/> that are still waiting for a sync fail too, as does a later delivery, which adds nothing.
+    /// The flow does not see the disposal: a subflow at a wait, also one for a flush, never continues, so its finally blocks don't run.
+    /// Flow code that is running is not stopped, but continues until its next wait. To avoid that, <see cref="Suspend"/> the machine first.
+    /// A subflow waiting for a flush still counts as running, so <see cref="NextQuiescenceOrSync"/> and <see cref="Quiescence"/> might
+    /// never complete: the host stops waiting for them before it disposes the machine.
     /// Like <see cref="StartSync"/> and <see cref="CompleteSync"/>, it is not called concurrently with them.
     /// </summary>
     public void Dispose()
     {
+        _disposed = true;
         _states.Dispose();
         _timeoutsManager.Dispose();
     }
 
     public void ResumeAfterSuspend()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _subflowExecutions.Release();
     }
 
     public void Resume(TFlow flow)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_states.TryGet<TParam>(_paramId, out var param))
             throw new InvalidOperationException("No stored parameter found - did you mean to call Start(flow, param) to begin a new execution?");
 
@@ -144,11 +154,16 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// It also delivers to a suspended machine: a waiting flow receives the message, but only continues when the machine is resumed.
     /// A message with an idempotency key that was already delivered is ignored, but its task still waits for the next sync,
     /// as the original delivery might not have been synced yet.
-    /// The task fails if the machine is disposed before that sync completes (see <see cref="Dispose"/>).
+    /// The task fails with an <see cref="ObjectDisposedException"/> if the machine is disposed before that sync completes (see <see cref="Dispose"/>).
+    /// The message might still have been persisted, so the caller should not ack it but deliver it again to a resumed machine,
+    /// with an idempotency key to have it ignored if it was.
     /// </summary>
     public Task DeliverMessage(object message, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(message);
+        if (_disposed)
+            return Task.FromException(new ObjectDisposedException(GetType().FullName));
+
         return Context.Messages.Deliver(message, idempotencyKey);
     }
 
