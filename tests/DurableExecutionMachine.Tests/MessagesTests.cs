@@ -262,7 +262,7 @@ public class MessagesTests
         Assert.IsNull(timeoutsManager.MinimumTimeout);
         Assert.IsFalse(subscription.IsCompleted, "the timeout fired, but the subflow is held by the suspension");
         Assert.AreEqual(1, subflowExecutions.Count(status => status == SubflowExecutionStatus.Ready));
-        Assert.IsTrue(states.Serialize().ResumeAt <= DateTime.UtcNow, "the ready subflow, not the timeout, tells the host to resume now");
+        Assert.IsInstanceOfType<Resume.Immediately>(states.Serialize().Resume.Value, "the ready subflow, not the timeout, tells the host to resume immediately");
 
         subflowExecutions.Release();
         Assert.IsNull(await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -289,7 +289,7 @@ public class MessagesTests
     }
 
     [TestMethod]
-    public async Task Serialize_TellsTheHostToResumeNow_WheneverItContainsTheDeliveredMessage()
+    public async Task Serialize_TellsTheHostToResumeImmediately_WheneverItContainsTheDeliveredMessage()
     {
         for (var i = 0; i < 200; i++)
         {
@@ -305,14 +305,14 @@ public class MessagesTests
                 snapshot = states.Serialize();
             while (!States.DeserializeToDictionary(snapshot.States).ContainsKey(messageId));
 
-            Assert.IsNotNull(snapshot.ResumeAt, "the message is at the wait, so the subflow is ready");
+            Assert.IsInstanceOfType<Resume.Immediately>(snapshot.Resume.Value, "the message is at the wait, so the subflow is ready");
             subflowExecutions.Release();
             Assert.AreEqual("hello", await subscription.WaitAsync(TimeSpan.FromSeconds(5)));
         }
     }
 
     [TestMethod]
-    public async Task Serialize_AlwaysHasAResumeAt_WhileAWaitWithATimeoutIsCancelled()
+    public async Task Serialize_AlwaysSchedulesAResume_WhileAWaitWithATimeoutIsCancelled()
     {
         for (var i = 0; i < 200; i++)
         {
@@ -327,7 +327,7 @@ public class MessagesTests
             do
             {
                 done = cancelled.IsCompleted;
-                Assert.IsNotNull(states.Serialize().ResumeAt, "the timeout is registered until the subflow is ready");
+                Assert.IsNotInstanceOfType<Resume.NotScheduled>(states.Serialize().Resume.Value, "the timeout is registered until the subflow is ready");
             }
             while (!done);
 
@@ -337,7 +337,7 @@ public class MessagesTests
     }
 
     [TestMethod]
-    public async Task Serialize_AlwaysHasAResumeAt_WhileASubflowStartsToWaitWithATimeout()
+    public async Task Serialize_AlwaysSchedulesAResume_WhileASubflowStartsToWaitWithATimeout()
     {
         for (var i = 0; i < 200; i++)
         {
@@ -352,7 +352,7 @@ public class MessagesTests
             do
             {
                 done = subscribed.IsCompleted;
-                Assert.IsNotNull(states.Serialize().ResumeAt, "the subflow is executing until its timeout is registered");
+                Assert.IsNotInstanceOfType<Resume.NotScheduled>(states.Serialize().Resume.Value, "the subflow is executing until its timeout is registered");
             }
             while (!done);
 
