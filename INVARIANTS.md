@@ -68,9 +68,10 @@ writes it.
 
 ## A snapshot never misses a wake-up that is due
 
-`States.Serialize` gives `ResumeAt` as now unless every subflow is Waiting, and otherwise as the earliest registered
-timeout. A subflow that is Executing, Syncing or Ready can continue without a wake-up, so if the host restarts from the
-snapshot, only resuming it at once makes that subflow run again.
+`States.Serialize` gives `Resume.Immediately` unless every subflow is Waiting, otherwise `Resume.At` the earliest
+registered timeout, or `Resume.NotScheduled` if there is none. A subflow that is Executing, Syncing or Ready can
+continue without a wake-up, so if the host restarts from the snapshot, only resuming it at once makes that subflow run
+again.
 
 `Serialize` reads the statuses before the timeouts. A wait registers its timeout before its subflow is marked Waiting, so
 the timeout of a subflow seen Waiting is already registered. Read the other way round, a subflow could register its

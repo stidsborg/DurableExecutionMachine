@@ -200,7 +200,13 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
             // a wait's subflow is marked ready and its timeout removed in one step under the same lock (see Messages.Resolve), so the timeout is still there when read
             var allWaiting = SubflowExecutions.Count(status => status != SubflowExecutionStatus.Waiting) == 0;
             var minimumTimeout = TimeoutsManager.MinimumTimeout;
-            return new SerializedStateMachine(GetBytes(), ResumeAt: allWaiting ? minimumTimeout : DateTime.UtcNow);
+            Resume resume = (allWaiting, minimumTimeout) switch
+            {
+                (false, _) => new Resume.Immediately(),
+                (true, { } timeout) => new Resume.At(timeout),
+                (true, null) => new Resume.NotScheduled()
+            };
+            return new SerializedStateMachine(GetBytes(), resume);
         }
     }
 

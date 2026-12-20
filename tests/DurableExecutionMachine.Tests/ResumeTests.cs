@@ -3,10 +3,10 @@ using DurableExecutionMachine.Hosting;
 namespace DurableExecutionMachine.Tests;
 
 [TestClass]
-public class ResumeAtTests
+public class ResumeTests
 {
     [TestMethod]
-    public async Task ResumeAt_IsNull_WhenOnlyAMessageCanWakeTheMachine()
+    public async Task Resume_IsNotScheduled_WhenOnlyAMessageCanWakeTheMachine()
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: (_, _, ctx) => ctx.Message<string>()
@@ -14,12 +14,12 @@ public class ResumeAtTests
         stm.Start(new object(), "param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.IsNull(stm.Serialize().ResumeAt);
+        Assert.IsInstanceOfType<Resume.NotScheduled>(stm.Serialize().Resume.Value);
         stm.Dispose();
     }
 
     [TestMethod]
-    public async Task ResumeAt_IsTheTimeout_WhenTheMachineWaitsForADelay()
+    public async Task Resume_IsAtTheTimeout_WhenTheMachineWaitsForADelay()
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: async (_, _, ctx) =>
@@ -32,15 +32,14 @@ public class ResumeAtTests
         stm.Start(new object(), "param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
-        var resumeAt = stm.Serialize().ResumeAt;
+        var resumeAt = Assert.IsInstanceOfType<Resume.At>(stm.Serialize().Resume.Value);
 
-        Assert.IsNotNull(resumeAt);
-        Assert.IsTrue(resumeAt.Value >= before.AddHours(1) && resumeAt.Value <= DateTime.UtcNow.AddHours(1));
+        Assert.IsTrue(resumeAt.Timeout >= before.AddHours(1) && resumeAt.Timeout <= DateTime.UtcNow.AddHours(1));
         stm.Dispose();
     }
 
     [TestMethod]
-    public async Task ResumeAt_IsNow_WhenASuspendedSubflowIsReady()
+    public async Task Resume_IsImmediately_WhenASuspendedSubflowIsReady()
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: (_, _, ctx) => ctx.Message<string>()
@@ -50,16 +49,14 @@ public class ResumeAtTests
 
         // the waiting subflow receives the message, so it is ready, but held by the suspension
         _ = stm.DeliverMessage("hello");
-        var resumeAt = stm.Serialize().ResumeAt;
 
-        Assert.IsNotNull(resumeAt);
-        Assert.IsTrue(resumeAt.Value <= DateTime.UtcNow);
+        Assert.IsInstanceOfType<Resume.Immediately>(stm.Serialize().Resume.Value);
         Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status, "the ready subflow is held by the suspension");
         stm.Dispose();
     }
 
     [TestMethod]
-    public async Task ResumeAt_IsNow_WhenASubflowWaitsForTheSync_AndAnotherForADelay()
+    public async Task Resume_IsImmediately_WhenASubflowWaitsForTheSync_AndAnotherForADelay()
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: async (_, _, ctx) =>
@@ -79,15 +76,12 @@ public class ResumeAtTests
         var (_, syncRequested) = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsTrue(syncRequested);
 
-        var resumeAt = stm.StartSync().ResumeAt;
-
-        Assert.IsNotNull(resumeAt);
-        Assert.IsTrue(resumeAt.Value <= DateTime.UtcNow, "the syncing subflow, not the delay, tells the host to resume now");
+        Assert.IsInstanceOfType<Resume.Immediately>(stm.StartSync().Resume.Value, "the syncing subflow, not the delay, tells the host to resume immediately");
         stm.Dispose();
     }
 
     [TestMethod]
-    public void ResumeAt_IsNow_WhenASubflowIsExecuting()
+    public void Resume_IsImmediately_WhenASubflowIsExecuting()
     {
         var work = new TaskCompletionSource<string>();
         var stm = new StateMachineFactory<object, string, string>(
@@ -95,15 +89,12 @@ public class ResumeAtTests
         ).New();
         stm.Start(new object(), "param");
 
-        var resumeAt = stm.Serialize().ResumeAt;
-
-        Assert.IsNotNull(resumeAt);
-        Assert.IsTrue(resumeAt.Value <= DateTime.UtcNow);
+        Assert.IsInstanceOfType<Resume.Immediately>(stm.Serialize().Resume.Value);
         stm.Dispose();
     }
 
     [TestMethod]
-    public async Task ResumeAt_IsNull_WhenTheFlowHasCompleted()
+    public async Task Resume_IsNotScheduled_WhenTheFlowHasCompleted()
     {
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: (_, _, _) => Task.FromResult("done")
@@ -111,7 +102,7 @@ public class ResumeAtTests
         stm.Start(new object(), "param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.IsNull(stm.Serialize().ResumeAt);
+        Assert.IsInstanceOfType<Resume.NotScheduled>(stm.Serialize().Resume.Value);
         stm.Dispose();
     }
 }
