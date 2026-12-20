@@ -14,21 +14,16 @@ public class SubflowExecutions
     // the one lock of the state machine's subflows: it guards the subflows in scope, every subflow's status and the suspension,
     // so a status change and the reading of all statuses happen one at a time
     internal Lock Lock { get; } = new();
-    // shared by all the subflows of the state machine
+    // shared by all the subflows of the state machine. tells the host when none are running (see SignalIfAllSuspended),
+    // and knows whether the host has requested a suspension. a held subflow waits for its release (see SubflowExecution.ResumeAfterWait)
     private readonly HostBridge _hostBridge;
     // shared by all the subflows of the state machine
     private readonly TimeoutsManager _timeoutsManager;
-
-    // the suspension requested by the host, if any. a subflow it holds waits for it to be lifted (see SubflowExecution.Held)
-    private readonly SuspensionBarrier _suspensionBarrier;
-    // the waiters of WaitForAllSuspended
-    private readonly AllSuspendedSignal _allSuspended = new();
 
     internal SubflowExecutions(TimeoutsManager timeoutsManager, HostBridge hostBridge)
     {
         _timeoutsManager = timeoutsManager;
         _hostBridge = hostBridge;
-        _suspensionBarrier = new SuspensionBarrier();
     }
 
     private readonly AsyncLocal<SubflowExecution?> _current = new();
@@ -37,7 +32,7 @@ public class SubflowExecutions
     // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(subflowExecutions: this, _hostBridge, _suspensionBarrier, _timeoutsManager);
+        var execution = new SubflowExecution(subflowExecutions: this, _hostBridge, _timeoutsManager);
         lock (Lock)
             _executions.Add(execution.Id, execution);
 
@@ -92,7 +87,7 @@ public class SubflowExecutions
         {
             lock (Lock)
             {
-                var held = _suspensionBarrier.IsRequested;
+                var held = _hostBridge.IsSuspensionRequested;
                 return Count(status => status != Waiting && !(status == Ready && held));
             }
         }
@@ -109,7 +104,7 @@ public class SubflowExecutions
     {
         lock (Lock)
             if (Running == 0)
-                _allSuspended.Signal();
+                _hostBridge.SignalQuiescent();
     }
 
     // Ready subflows are held from now on, so they no longer count as running
@@ -117,9 +112,9 @@ public class SubflowExecutions
     {
         lock (Lock)
         {
-            _suspensionBarrier.Request();
+            _hostBridge.RequestSuspension();
             if (Running == 0)
-                _allSuspended.Signal();
+                _hostBridge.SignalQuiescent();
         }
     }
 
@@ -130,13 +125,13 @@ public class SubflowExecutions
     {
         lock (Lock)
         {
-            if (!_suspensionBarrier.IsRequested)
+            if (!_hostBridge.IsSuspensionRequested)
                 return;
 
             foreach (var subflow in WithStatus(Ready))
                 subflow.MarkExecuting();
 
-            _suspensionBarrier.Release();
+            _hostBridge.ReleaseSuspension();
         }
     }
 
@@ -147,7 +142,7 @@ public class SubflowExecutions
             if (Running == 0)
                 return Task.CompletedTask;
 
-            return _allSuspended.Wait();
+            return _hostBridge.NextQuiescence();
         }
     }
 }
