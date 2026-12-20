@@ -224,6 +224,6 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     // the host has persisted the snapshot of the last StartSync
     public void CompleteSync() => _hostBridge.SyncCompleted();
 
-    // the host gives up on the machine: every flush waited for, now or later, fails
+    // the host is done with the machine: no flush completes any more. the deliveries waiting for one fail, the subflows never continue
     public void Dispose() => _hostBridge.Dispose();
 }

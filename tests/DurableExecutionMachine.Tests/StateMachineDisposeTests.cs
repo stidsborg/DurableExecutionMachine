@@ -20,25 +20,64 @@ public class StateMachineDisposeTests
     }
 
     [TestMethod]
-    public async Task Dispose_FailsACaptureWaitingForItsFlush()
+    public async Task Dispose_LeavesACaptureWaitingForItsFlush()
     {
+        var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stm = new StateMachineFactory<object, string, string>(
             startFlow: async (_, _, ctx) =>
             {
-                await ctx.Capture(() => 42);
-                return "done";
+                try
+                {
+                    await ctx.Capture(() => 42);
+                    return "done";
+                }
+                finally
+                {
+                    flowContinued.SetResult();
+                }
             }
         ).New();
         stm.Start(new object(), "param");
         var requested = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsTrue(requested.IsSyncRequested);
+        stm.StartSync();
 
         stm.Dispose();
-        Assert.IsFalse(stm.IsSyncRequested, "a disposed machine cannot sync, so it requests none");
+        stm.CompleteSync();
 
-        var result = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.AreEqual(StateMachineStatus.Completed, result.Status);
-        Assert.ThrowsExactly<AggregateException>(() => stm.Completion());
+        await Assert.ThrowsExactlyAsync<TimeoutException>(
+            () => flowContinued.Task.WaitAsync(TimeSpan.FromMilliseconds(100)),
+            "the flow neither continues nor sees the disposal"
+        );
+        Assert.IsFalse(stm.IsCompleted);
+    }
+
+    [TestMethod]
+    public async Task AfterDispose_ADeliveryAddsNothing()
+    {
+        var stm = NewStateMachine();
+        stm.Start(new object(), "param");
+        await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
+        stm.Dispose();
+
+        // the flow waits for this message, so a delivery that reached it would wake it
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => stm.DeliverMessage("never").WaitAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status);
+    }
+
+    [TestMethod]
+    public async Task AfterDispose_TheHostCannotRunTheMachine()
+    {
+        var stm = NewStateMachine();
+        stm.Start(new object(), "param");
+        await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
+        stm.Dispose();
+
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Start(new object(), "param"));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Resume(new object()));
+        Assert.ThrowsExactly<ObjectDisposedException>(stm.ResumeAfterSuspend);
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(stm.Suspend);
     }
 
     private static StateMachine<object, string, string> NewStateMachine()

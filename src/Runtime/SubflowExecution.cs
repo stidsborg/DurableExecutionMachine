@@ -160,7 +160,8 @@ public class SubflowExecution
     }
 
     // requests a sync and waits until the host has persisted one that contains every state written before this call.
-    // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes
+    // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes.
+    // it never returns if the machine is disposed first, so the flow does not see the disposal
     public async Task WaitForSync()
     {
         lock (_lock)
