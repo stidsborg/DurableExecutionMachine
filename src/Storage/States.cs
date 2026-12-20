@@ -8,12 +8,12 @@ using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Storage;
 
-internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
+internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge)
 {
     private readonly Dictionary<ExecutionScopeId, Lazy<byte[]>> _states = new();
     private static readonly Lazy<byte[]> Null = new(Array.Empty<byte>());
     private readonly Lock _lock = new();
-    private readonly SyncBarrier _syncBarrier = syncBarrier;
+    private readonly HostBridge _hostBridge = hostBridge;
     
     internal SubflowExecutions SubflowExecutions { get; } = subflowExecutions;
     internal TimeoutsManager TimeoutsManager { get; } = timeoutsManager;
@@ -167,13 +167,13 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         return exists;
     }
 
-    public static States Deserialize(byte[] bytes, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
+    public static States Deserialize(byte[] bytes, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge)
     {
         var segments = ByteArrayMarshaller.Deserialize(bytes);
         if (segments.Count % 2 != 0)
             throw new InvalidOperationException("Serialized states must contain an even number of segments");
 
-        var states = new States(subflowExecutions, timeoutsManager, syncBarrier);
+        var states = new States(subflowExecutions, timeoutsManager, hostBridge);
         for (var i = 0; i < segments.Count; i += 2)
         {
             var id = new ExecutionScopeId(segments[i]!.Value.ToStringFromUtf8Bytes());
@@ -187,8 +187,8 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     public static Dictionary<ExecutionScopeId, object?> DeserializeToDictionary(byte[] bytes)
     {
         using var timeoutsManager = new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        var states = Deserialize(bytes, new SubflowExecutions(timeoutsManager, syncBarrier), timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        var states = Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
         return states._states.ToDictionary(kv => kv.Key, kv => DeserializeState(kv.Value.Value));
     }
 
@@ -203,11 +203,11 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         }
     }
 
-    public Task WaitForNextFlush() => _syncBarrier.NextSync();
+    public Task WaitForNextFlush() => _hostBridge.NextSync();
 
-    public Task FlushRequested() => _syncBarrier.SyncRequested();
+    public Task FlushRequested() => _hostBridge.SyncRequested();
 
-    public bool IsFlushRequested => _syncBarrier.IsSyncRequested;
+    public bool IsFlushRequested => _hostBridge.IsSyncRequested;
 
     // the host starts a flush by taking the snapshot to persist. it covers every flush requested so far.
     // serialized before the flush counts as started, so a value that fails to serialize leaves the requests in place
@@ -216,14 +216,14 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         lock (_lock)
         {
             var snapshot = Serialize();
-            _syncBarrier.SyncStarted();
+            _hostBridge.SyncStarted();
             return snapshot;
         }
     }
 
     // the host has persisted the snapshot of the last StartSync
-    public void CompleteSync() => _syncBarrier.SyncCompleted();
+    public void CompleteSync() => _hostBridge.SyncCompleted();
 
     // the host gives up on the machine: every flush waited for, now or later, fails
-    public void Dispose() => _syncBarrier.Dispose();
+    public void Dispose() => _hostBridge.Dispose();
 }

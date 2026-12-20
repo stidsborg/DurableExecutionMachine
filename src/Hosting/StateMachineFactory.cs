@@ -10,27 +10,27 @@ public class StateMachineFactory<TFlow, TParam, TResult>(
     public StateMachine<TFlow, TParam, TResult> New()
     {
         var timeoutsManager = new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, hostBridge);
         return new StateMachine<TFlow, TParam, TResult>(
-            startFlow, new States(subflowExecutions, timeoutsManager, syncBarrier), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
+            startFlow, new States(subflowExecutions, timeoutsManager, hostBridge), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
     }
     
     public StateMachine<TFlow, TParam, TResult> New(Func<TFlow, TParam, Context, Task<TResult>> startFlow)
     {
         var timeoutsManager = new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, hostBridge);
         return new StateMachine<TFlow, TParam, TResult>(
-            startFlow, new States(subflowExecutions, timeoutsManager, syncBarrier), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
+            startFlow, new States(subflowExecutions, timeoutsManager, hostBridge), subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow);
     }
 
     public StateMachine<TFlow, TParam, TResult> Deserialize(byte[] bytes)
     {
         var timeoutsManager = new TimeoutsManager();
-        var syncBarrier = new SyncBarrier();
-        var subflowExecutions = new SubflowExecutions(timeoutsManager, syncBarrier);
-        var states = States.Deserialize(bytes, subflowExecutions, timeoutsManager, syncBarrier);
+        var hostBridge = new HostBridge();
+        var subflowExecutions = new SubflowExecutions(timeoutsManager, hostBridge);
+        var states = States.Deserialize(bytes, subflowExecutions, timeoutsManager, hostBridge);
         return new StateMachine<TFlow, TParam, TResult>(
             startFlow, states, subflowExecutions, timeoutsManager, utcNow: () => DateTime.UtcNow
         );

@@ -15,7 +15,7 @@ public class SubflowExecutions
     // so a status change and the reading of all statuses happen one at a time
     internal Lock Lock { get; } = new();
     // shared by all the subflows of the state machine
-    private readonly SyncBarrier _syncBarrier;
+    private readonly HostBridge _hostBridge;
     // shared by all the subflows of the state machine
     private readonly TimeoutsManager _timeoutsManager;
 
@@ -24,10 +24,10 @@ public class SubflowExecutions
     // the waiters of WaitForAllSuspended
     private readonly AllSuspendedSignal _allSuspended = new();
 
-    internal SubflowExecutions(TimeoutsManager timeoutsManager, SyncBarrier syncBarrier)
+    internal SubflowExecutions(TimeoutsManager timeoutsManager, HostBridge hostBridge)
     {
         _timeoutsManager = timeoutsManager;
-        _syncBarrier = syncBarrier;
+        _hostBridge = hostBridge;
         _suspensionBarrier = new SuspensionBarrier();
     }
 
@@ -37,7 +37,7 @@ public class SubflowExecutions
     // starts the subflow and makes it current. the caller is already running, so a suspension cannot complete before the new subflow is counted
     public SubflowExecution Started()
     {
-        var execution = new SubflowExecution(subflowExecutions: this, _syncBarrier, _suspensionBarrier, _timeoutsManager);
+        var execution = new SubflowExecution(subflowExecutions: this, _hostBridge, _suspensionBarrier, _timeoutsManager);
         lock (Lock)
             _executions.Add(execution.Id, execution);
 

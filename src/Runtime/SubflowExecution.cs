@@ -9,18 +9,18 @@ public class SubflowExecution
     private long _waitEpoch;
     // the SubflowExecutions the subflow is in: it counts the subflow
     private readonly SubflowExecutions _subflowExecutions;
-    private readonly SyncBarrier _syncBarrier;
+    private readonly HostBridge _hostBridge;
     // shared by all the subflows of the state machine: a held subflow waits for the suspension to be lifted
     private readonly SuspensionBarrier _suspensionBarrier;
     private readonly TimeoutsManager _timeoutsManager;
     // the lock of the SubflowExecutions the subflow is in, shared by all its subflows
     private readonly Lock _lock;
 
-    internal SubflowExecution(SubflowExecutions subflowExecutions, SyncBarrier syncBarrier, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
+    internal SubflowExecution(SubflowExecutions subflowExecutions, HostBridge hostBridge, SuspensionBarrier suspensionBarrier, TimeoutsManager timeoutsManager)
     {
         _subflowExecutions = subflowExecutions;
         _lock = subflowExecutions.Lock;
-        _syncBarrier = syncBarrier;
+        _hostBridge = hostBridge;
         _suspensionBarrier = suspensionBarrier;
         _timeoutsManager = timeoutsManager;
     }
@@ -170,7 +170,7 @@ public class SubflowExecution
             _currentStatus = Syncing;
         }
 
-        await _syncBarrier.Sync();
+        await _hostBridge.RequestSync();
 
         lock (_lock)
         {
