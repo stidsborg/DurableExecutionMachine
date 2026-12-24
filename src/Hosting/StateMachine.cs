@@ -11,7 +11,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     // completed once the host is done with the machine. nothing inside the machine knows about it: the host's calls are stopped here, as are
-    // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see FailWhenDisposed)
+    // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see DeliverMessage)
     private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool IsDisposed => _disposed.Task.IsCompleted;
     
@@ -169,18 +169,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// The message might still have been persisted, so the caller should not ack it but deliver it again to a resumed machine,
     /// with an idempotency key to have it ignored if it was.
     /// </summary>
-    public Task DeliverMessage(object message, string? idempotencyKey = null)
+    public async Task DeliverMessage(object message, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (IsDisposed)
-            return Task.FromException(new ObjectDisposedException(GetType().FullName));
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        return FailWhenDisposed(Context.Messages.Deliver(message, idempotencyKey));
-    }
-
-    // the wait for the sync is the caller's, not the machine's, so a disposal ends it
-    private async Task FailWhenDisposed(Task synced)
-    {
+        var synced = Context.Messages.Deliver(message, idempotencyKey);
+        // the wait for the sync is the caller's, not the machine's, so a disposal ends it
         if (await Task.WhenAny(synced, _disposed.Task) != synced)
             throw new ObjectDisposedException(GetType().FullName);
     }
