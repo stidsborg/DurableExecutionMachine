@@ -10,12 +10,12 @@ public class StateMachineDisposeTests
     {
         var stm = NewStateMachine();
         stm.Start(new object(), "param");
-        var waiting = stm.DeliverMessage("hello");
+        var waiting = stm.DeliverMessage("hello").Synced;
 
         stm.Dispose();
 
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5)));
-        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => stm.DeliverMessage("again").WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.DeliverMessage("again"));
         Assert.ThrowsExactly<ObjectDisposedException>(() => stm.StartSync());
     }
 
@@ -24,7 +24,7 @@ public class StateMachineDisposeTests
     {
         var stm = NewStateMachine();
         stm.Start(new object(), "param");
-        var waiting = stm.DeliverMessage("hello");
+        var waiting = stm.DeliverMessage("hello").Synced;
         stm.StartSync();
 
         stm.Dispose();
@@ -75,7 +75,7 @@ public class StateMachineDisposeTests
         stm.Dispose();
 
         // the flow waits for this message, so a delivery that reached it would wake it
-        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => stm.DeliverMessage("never").WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.DeliverMessage("never"));
 
         Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status);
     }

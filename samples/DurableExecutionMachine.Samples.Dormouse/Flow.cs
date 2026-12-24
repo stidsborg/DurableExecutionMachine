@@ -58,9 +58,9 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         => Turn(bus, Factory.Deserialize(State!), stm =>
         {
             // delivered before the flow is resumed, so a wait for it is satisfied while replaying instead of being woken up afterwards.
-            // the envelope id makes a redelivered message a duplicate. Wolverine persists the state, so the turn does not wait for a sync,
-            // and the task fails once the turn disposes the machine
-            _ = stm.DeliverMessage(message, idempotencyKey: bus.Envelope?.Id.ToString());
+            // the envelope id makes a redelivered message a duplicate. Wolverine persists the state, so the turn does not wait
+            // for the delivery to be synced, which fails once the turn disposes the machine
+            stm.DeliverMessage(message, idempotencyKey: bus.Envelope?.Id.ToString());
             stm.Resume(this);
         });
 

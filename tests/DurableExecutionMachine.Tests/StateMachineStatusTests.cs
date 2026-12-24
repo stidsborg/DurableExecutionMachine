@@ -39,7 +39,7 @@ public class StateMachineStatusTests
         stm.Start(gates, "param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
 
-        _ = stm.DeliverMessage("hello");
+        stm.DeliverMessage("hello");
         await WaitUntilCompleted(stm);
 
         Assert.AreEqual(StateMachineStatus.Completed, stm.Status);

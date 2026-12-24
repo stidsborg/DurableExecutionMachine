@@ -27,9 +27,9 @@ public static class Setup
             stm.Resume(new Flow());
 
             Console.WriteLine("Delivering 'hi'");
-            _ = stm.DeliverMessage("hi");
+            stm.DeliverMessage("hi");
             Console.WriteLine("Delivering 'hey'");
-            _ = stm.DeliverMessage("hey");
+            stm.DeliverMessage("hey");
 
             Console.WriteLine($"Result: {stm.Completion()}");
 
@@ -43,7 +43,7 @@ public static class Setup
             stm.Start(new Flow(), param: 3);
 
             Console.WriteLine("Delivering 'hello'");
-            var delivered = stm.DeliverMessage("hello");
+            var delivery = stm.DeliverMessage("hello");
 
             Console.WriteLine("Storing the state each time the flow asks for it, until the flow waits");
             await SyncUntilQuiescent(stm, store);
@@ -51,7 +51,7 @@ public static class Setup
             // the delivery does not request a sync, so a last one stores 'hello' and completes the delivery
             Console.WriteLine("Storing the delivered message");
             await Sync(stm, store);
-            await delivered;
+            await delivery.Synced;
 
             Console.WriteLine($"Stored state in {FilePath} - run the scenario again to resume the execution");
         }

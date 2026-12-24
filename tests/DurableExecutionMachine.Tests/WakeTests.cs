@@ -54,12 +54,12 @@ public class WakeTests
             context
         );
 
-        _ = stm.DeliverMessage("first");
+        stm.DeliverMessage("first");
         while (context.RunNext()) { }
         Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status, "the parent still waits for the second child");
 
         // from here on the second child or the parent is about to run until the flow completes
-        _ = stm.DeliverMessage("second");
+        stm.DeliverMessage("second");
         do
             Assert.AreNotEqual(StateMachineStatus.Quiescent, stm.Status);
         while (context.RunNext());
@@ -84,7 +84,7 @@ public class WakeTests
         );
 
         // from here on a child or the parent is about to run until the flow completes
-        _ = stm.DeliverMessage("winner");
+        stm.DeliverMessage("winner");
         do
             Assert.AreNotEqual(StateMachineStatus.Quiescent, stm.Status);
         while (context.RunNext());
