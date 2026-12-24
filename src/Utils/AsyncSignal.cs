@@ -20,8 +20,5 @@ internal sealed class AsyncSignal
         return current;
     }
 
-    // no signal comes any more: the current waiters fail, as does every later Wait. nothing but Wait may be called afterwards
-    public void Fail(Exception exception) => _next.SetException(exception);
-
     private static TaskCompletionSource NewTcs() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

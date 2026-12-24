@@ -20,6 +20,20 @@ public class StateMachineDisposeTests
     }
 
     [TestMethod]
+    public async Task Dispose_FailsADeliveryWaitingForTheSyncInProgress()
+    {
+        var stm = NewStateMachine();
+        stm.Start(new object(), "param");
+        var waiting = stm.DeliverMessage("hello");
+        stm.StartSync();
+
+        stm.Dispose();
+        stm.CompleteSync();
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [TestMethod]
     public async Task Dispose_LeavesACaptureWaitingForItsFlush()
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
