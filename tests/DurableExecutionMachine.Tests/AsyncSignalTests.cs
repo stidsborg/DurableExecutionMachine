@@ -34,17 +34,4 @@ public class AsyncSignalTests
         Assert.IsTrue(current.IsCompleted);
         Assert.IsFalse(next.IsCompleted);
     }
-
-    [TestMethod]
-    public void Fail_FailsTheCurrentAndEveryLaterWait()
-    {
-        var signal = new AsyncSignal();
-        var current = signal.Wait();
-        var exception = new ObjectDisposedException("test");
-
-        signal.Fail(exception);
-
-        Assert.AreSame(exception, current.Exception?.InnerException);
-        Assert.AreSame(exception, signal.Wait().Exception?.InnerException);
-    }
 }

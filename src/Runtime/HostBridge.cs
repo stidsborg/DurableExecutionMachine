@@ -4,14 +4,15 @@ namespace DurableExecutionMachine.Runtime;
 
 // connects the machine to its host: the signals between the two, in both directions.
 // sync: a subflow requests a sync, which wakes the host, and waits until the host has persisted its current state.
-// a delivery waits for the same syncs, but outside the machine, so it is told when the bridge is disposed, while a subflow is not.
+// a delivery waits for the same syncs, without requesting one.
 // the host calls SyncStarted before it snapshots the state and SyncCompleted once the snapshot is persisted.
-// the host must call them alternately and never concurrently, and Dispose neither concurrently with them.
+// the host must call them alternately and never concurrently.
 // quiescence: the host waits until no subflow is running.
 // suspension: the host requests one, which holds the subflows whose wait is over until the host releases it.
 // the bridge does not know the subflows: SubflowExecutions decides when none are running. the quiescence and suspension members are called
 // with the SubflowExecutions' lock held, which guards their fields, so whether a suspension is requested and every subflow's status
-// are read in one step. the bridge's own lock guards the sync fields
+// are read in one step. the bridge's own lock guards the sync fields.
+// the bridge does not know about disposal: the StateMachine stops passing on the host's calls, so whoever waits here never continues
 internal sealed class HostBridge
 {
     private readonly Lock _lock = new();
@@ -31,33 +32,19 @@ internal sealed class HostBridge
     // the waiters of SuspensionReleased
     private readonly AsyncSignal _suspensionReleased = new();
 
-    // set once the host gives up on the machine. written and read under the lock
-    private bool _disposed;
-
-    // requests a sync, which wakes the host, and waits for it. for the subflows: once disposed, the wait never ends.
+    // requests a sync, which wakes the host, and waits for it.
     // a sync already in progress may have snapshotted the state before this call, so wait for the next one.
     // both in one step: a sync started in between would cover the request, and the wait would be for a later one that nobody requested
-    public async Task RequestSync()
+    public Task RequestSync()
     {
-        Task nextSync;
         lock (_lock)
         {
             _syncRequested.TrySetResult();
-            nextSync = _nextSync.Wait();
-        }
-
-        try
-        {
-            await nextSync;
-        }
-        catch (ObjectDisposedException)
-        {
-            // the flow does not see the disposal, so wait for something that never completes
-            await NewTcs().Task;
+            return _nextSync.Wait();
         }
     }
 
-    // waits for the next sync, as RequestSync does, but without requesting one. for the deliveries: once disposed, the wait fails
+    // waits for the next sync, as RequestSync does, but without requesting one
     public Task NextSync()
     {
         lock (_lock)
@@ -84,7 +71,6 @@ internal sealed class HostBridge
     {
         lock (_lock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
             _syncing = _nextSync.MoveNext();
             // the starting sync covers every request made so far
             if (_syncRequested.Task.IsCompleted)
@@ -117,24 +103,6 @@ internal sealed class HostBridge
     {
         _suspensionRequested = false;
         _suspensionReleased.Notify();
-    }
-
-    // no sync can start or complete any more. the deliveries waiting for one fail, as does every later one, since _nextSync stays failed.
-    // the subflows waiting for one never continue, see RequestSync
-    public void Dispose()
-    {
-        lock (_lock)
-        {
-            if (_disposed)
-                return;
-
-            _disposed = true;
-            var disposed = new ObjectDisposedException(nameof(HostBridge));
-            _syncing?.SetException(disposed);
-            // dropped, so a late SyncCompleted does nothing
-            _syncing = null;
-            _nextSync.Fail(disposed);
-        }
     }
 
     private static TaskCompletionSource NewTcs() => new(TaskCreationOptions.RunContinuationsAsynchronously);

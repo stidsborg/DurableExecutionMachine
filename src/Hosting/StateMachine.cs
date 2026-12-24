@@ -10,7 +10,10 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly States _states;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
-    private volatile bool _disposed;
+    // completed once the host is done with the machine. nothing inside the machine knows about it: the host's calls are stopped here, as are
+    // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see FailWhenDisposed)
+    private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool IsDisposed => _disposed.Task.IsCompleted;
     
     private TFlow _flow;
     private Task<TResult> _flowTask;
@@ -61,7 +64,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     public void Start(TFlow flow, TParam param)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         ArgumentNullException.ThrowIfNull(param);
 
         _states.SetState(_paramId, param, typeof(TParam), removeDescendants: false);
@@ -70,7 +73,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     public async Task Suspend()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         _subflowExecutions.RequestSuspension();
         await _subflowExecutions.WaitForAllSuspended();
     }
@@ -106,12 +109,21 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// A flow that requested a sync (a <c>Capture</c> with <c>flush: true</c>) continues once the host calls <see cref="CompleteSync"/>.
     /// The host calls <see cref="StartSync"/> and <see cref="CompleteSync"/> alternately and never concurrently.
     /// </summary>
-    public SerializedStateMachine StartSync() => _states.StartSync();
+    public SerializedStateMachine StartSync()
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        return _states.StartSync();
+    }
 
     /// <summary>
     /// The snapshot returned by the last <see cref="StartSync"/> is persisted: the subflows and deliveries waiting for it continue.
     /// </summary>
-    public void CompleteSync() => _states.CompleteSync();
+    public void CompleteSync()
+    {
+        // a late one must not wake the subflows
+        if (!IsDisposed)
+            _states.CompleteSync();
+    }
 
     /// <summary>
     /// The host is done with the machine, e.g. at the end of its turn or when it could not persist a snapshot, and can no longer affect it:
@@ -126,20 +138,19 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// </summary>
     public void Dispose()
     {
-        _disposed = true;
-        _states.Dispose();
+        _disposed.TrySetResult();
         _timeoutsManager.Dispose();
     }
 
     public void ResumeAfterSuspend()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         _subflowExecutions.Release();
     }
 
     public void Resume(TFlow flow)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (!_states.TryGet<TParam>(_paramId, out var param))
             throw new InvalidOperationException("No stored parameter found - did you mean to call Start(flow, param) to begin a new execution?");
 
@@ -161,10 +172,17 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     public Task DeliverMessage(object message, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (_disposed)
+        if (IsDisposed)
             return Task.FromException(new ObjectDisposedException(GetType().FullName));
 
-        return Context.Messages.Deliver(message, idempotencyKey);
+        return FailWhenDisposed(Context.Messages.Deliver(message, idempotencyKey));
+    }
+
+    // the wait for the sync is the caller's, not the machine's, so a disposal ends it
+    private async Task FailWhenDisposed(Task synced)
+    {
+        if (await Task.WhenAny(synced, _disposed.Task) != synced)
+            throw new ObjectDisposedException(GetType().FullName);
     }
 
     public SerializedStateMachine Serialize() => _states.Serialize();
