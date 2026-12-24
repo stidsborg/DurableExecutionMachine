@@ -159,7 +159,7 @@ public class MessagesTests
         stm.Start(received, "param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
-        _ = stm.DeliverMessage("hello");
+        stm.DeliverMessage("hello");
 
         var stored = States.DeserializeToDictionary(stm.Serialize().States);
         Assert.IsFalse(stored.Keys.Any(id => id.Id.StartsWith("-1.0.")), "the message should have left the inbox");
@@ -180,7 +180,7 @@ public class MessagesTests
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
         stm.ResumeAfterSuspend();
 
-        _ = stm.DeliverMessage("hello");
+        stm.DeliverMessage("hello");
 
         Assert.AreEqual("hello", await received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }

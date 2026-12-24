@@ -49,7 +49,7 @@ public class ResumeAtTests
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         // the waiting subflow receives the message, so it is ready, but held by the suspension
-        _ = stm.DeliverMessage("hello");
+        stm.DeliverMessage("hello");
         var resumeAt = stm.Serialize().ResumeAt;
 
         Assert.IsNotNull(resumeAt);

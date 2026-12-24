@@ -29,7 +29,7 @@ public class QuiescenceTests
         stm.Start(gates, "param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
 
-        _ = stm.DeliverMessage("hello");
+        stm.DeliverMessage("hello");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var quiescence = stm.Quiescence();

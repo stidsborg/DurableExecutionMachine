@@ -11,7 +11,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
     // completed once the host is done with the machine. nothing inside the machine knows about it: the host's calls are stopped here, as are
-    // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see DeliverMessage)
+    // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see FailWhenDisposed)
     private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool IsDisposed => _disposed.Task.IsCompleted;
     
@@ -127,9 +127,9 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     /// <summary>
     /// The host is done with the machine, e.g. at the end of its turn or when it could not persist a snapshot, and can no longer affect it:
-    /// <see cref="Start"/>, <see cref="Resume"/>, <see cref="Suspend"/>, <see cref="ResumeAfterSuspend"/> and <see cref="StartSync"/> fail with an
-    /// <see cref="ObjectDisposedException"/>, <see cref="CompleteSync"/> does nothing, and timeouts no longer fire.
-    /// The tasks returned by <see cref="DeliverMessage"/> that are still waiting for a sync fail too, as does a later delivery, which adds nothing.
+    /// <see cref="Start"/>, <see cref="Resume"/>, <see cref="Suspend"/>, <see cref="ResumeAfterSuspend"/>, <see cref="StartSync"/> and
+    /// <see cref="DeliverMessage"/> fail with an <see cref="ObjectDisposedException"/>, <see cref="CompleteSync"/> does nothing, and timeouts no longer fire.
+    /// A <see cref="Delivery.Synced"/> that is still waiting for a sync fails too.
     /// The flow does not see the disposal: a subflow at a wait, also one for a flush, never continues, so its finally blocks don't run.
     /// Flow code that is running is not stopped, but continues until its next wait. To avoid that, <see cref="Suspend"/> the machine first.
     /// A subflow waiting for a flush still counts as running, so <see cref="NextQuiescenceOrSync"/> and <see cref="Quiescence"/> might
@@ -159,23 +159,23 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     /// <summary>
     /// When it returns, the message is part of the machine's state, so every later <see cref="StartSync"/> and <see cref="Serialize"/> contains it,
-    /// either in the inbox or at the wait it was handed to.
-    /// The returned task completes when a sync that started after this call completes, so the caller may then release what the message
-    /// depends on (e.g. ack it). The delivery does not request a sync: the caller may ignore the task and persist the state itself.
+    /// either in the inbox or at the wait it was handed to. In the latter case the waiting subflow is ready, so it counts as running until its
+    /// next wait, unless a suspension holds it. Whether the message is persisted is up to the host's syncs (see <see cref="Delivery.Synced"/>).
     /// It also delivers to a suspended machine: a waiting flow receives the message, but only continues when the machine is resumed.
-    /// A message with an idempotency key that was already delivered is ignored, but its task still waits for the next sync,
-    /// as the original delivery might not have been synced yet.
-    /// The task fails with an <see cref="ObjectDisposedException"/> if the machine is disposed before that sync completes (see <see cref="Dispose"/>).
-    /// The message might still have been persisted, so the caller should not ack it but deliver it again to a resumed machine,
-    /// with an idempotency key to have it ignored if it was.
+    /// A message with an idempotency key that was already delivered is ignored, but its <see cref="Delivery.Synced"/> still waits
+    /// for the next sync, as the original delivery might not have been synced yet.
     /// </summary>
-    public async Task DeliverMessage(object message, string? idempotencyKey = null)
+    public Delivery DeliverMessage(object message, string? idempotencyKey = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        var synced = Context.Messages.Deliver(message, idempotencyKey);
-        // the wait for the sync is the caller's, not the machine's, so a disposal ends it
+        return new Delivery(Synced: FailWhenDisposed(Context.Messages.Deliver(message, idempotencyKey)));
+    }
+
+    // the wait for the sync is the caller's, not the machine's, so a disposal ends it
+    private async Task FailWhenDisposed(Task synced)
+    {
         if (await Task.WhenAny(synced, _disposed.Task) != synced)
             throw new ObjectDisposedException(GetType().FullName);
     }
