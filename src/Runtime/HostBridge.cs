@@ -1,3 +1,5 @@
+using DurableExecutionMachine.Utils;
+
 namespace DurableExecutionMachine.Runtime;
 
 // connects the machine to its host: the signals between the two, in both directions.
@@ -14,15 +16,15 @@ internal sealed class HostBridge
 {
     private readonly Lock _lock = new();
     // those waiting for a sync: for the next one, and for the one in progress, if any
-    private TaskCompletionSource _nextSync = NewTcs();
+    private readonly AsyncSignal _nextSync = new();
     private TaskCompletionSource? _syncing;
 
     // completed when a sync is requested, which wakes the host, see SyncRequested.
     // replaced by a new one when a sync starts, as that sync covers every request made so far
     private TaskCompletionSource _syncRequested = NewTcs();
 
-    // the waiters of NextQuiescence. created by the first one. completed and dropped when signalled, so a later wait waits for the next quiescence
-    private TaskCompletionSource? _quiescent;
+    // the waiters of NextQuiescence
+    private readonly AsyncSignal _quiescent = new();
 
     // completes when the current suspension is released. null while none is requested
     private TaskCompletionSource? _suspensionReleased;
@@ -39,7 +41,7 @@ internal sealed class HostBridge
         lock (_lock)
         {
             _syncRequested.TrySetResult();
-            nextSync = _nextSync.Task;
+            nextSync = _nextSync.Wait();
         }
 
         try
@@ -57,7 +59,7 @@ internal sealed class HostBridge
     public Task NextSync()
     {
         lock (_lock)
-            return _nextSync.Task;
+            return _nextSync.Wait();
     }
 
     public bool IsSyncRequested
@@ -81,8 +83,7 @@ internal sealed class HostBridge
         lock (_lock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _syncing = _nextSync;
-            _nextSync = NewTcs();
+            _syncing = _nextSync.MoveNext();
             // the starting sync covers every request made so far
             if (_syncRequested.Task.IsCompleted)
                 _syncRequested = NewTcs();
@@ -96,18 +97,10 @@ internal sealed class HostBridge
     }
 
     // completes at the next SignalQuiescent
-    public Task NextQuiescence()
-    {
-        _quiescent ??= NewTcs();
-        return _quiescent.Task;
-    }
+    public Task NextQuiescence() => _quiescent.Wait();
 
     // no subflow is running: the current waiters of NextQuiescence continue
-    public void SignalQuiescent()
-    {
-        _quiescent?.SetResult();
-        _quiescent = null;
-    }
+    public void SignalQuiescent() => _quiescent.Notify();
 
     public bool IsSuspensionRequested => _suspensionReleased is not null;
 
@@ -138,7 +131,7 @@ internal sealed class HostBridge
             _syncing?.SetException(disposed);
             // dropped, so a late SyncCompleted does nothing
             _syncing = null;
-            _nextSync.SetException(disposed);
+            _nextSync.Fail(disposed);
         }
     }
 
