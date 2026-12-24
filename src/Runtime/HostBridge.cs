@@ -26,8 +26,10 @@ internal sealed class HostBridge
     // the waiters of NextQuiescence
     private readonly AsyncSignal _quiescent = new();
 
-    // completes when the current suspension is released. null while none is requested
-    private TaskCompletionSource? _suspensionReleased;
+    // whether a suspension is requested and not yet released
+    private bool _suspensionRequested;
+    // the waiters of SuspensionReleased
+    private readonly AsyncSignal _suspensionReleased = new();
 
     // set once the host gives up on the machine. written and read under the lock
     private bool _disposed;
@@ -102,19 +104,19 @@ internal sealed class HostBridge
     // no subflow is running: the current waiters of NextQuiescence continue
     public void SignalQuiescent() => _quiescent.Notify();
 
-    public bool IsSuspensionRequested => _suspensionReleased is not null;
+    public bool IsSuspensionRequested => _suspensionRequested;
 
     // does nothing if a suspension is already requested
-    public void RequestSuspension() => _suspensionReleased ??= NewTcs();
+    public void RequestSuspension() => _suspensionRequested = true;
 
     // completes when the current suspension is released. called while a suspension is requested
-    public Task SuspensionReleased() => _suspensionReleased!.Task;
+    public Task SuspensionReleased() => _suspensionReleased.Wait();
 
     // releases the current suspension. called while a suspension is requested
     public void ReleaseSuspension()
     {
-        _suspensionReleased!.SetResult();
-        _suspensionReleased = null;
+        _suspensionRequested = false;
+        _suspensionReleased.Notify();
     }
 
     // no sync can start or complete any more. the deliveries waiting for one fail, as does every later one, since _nextSync stays failed.
