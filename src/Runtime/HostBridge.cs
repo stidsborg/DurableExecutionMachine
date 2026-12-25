@@ -11,7 +11,8 @@ namespace DurableExecutionMachine.Runtime;
 // suspension: the host requests one, which holds the subflows whose wait is over until the host releases it.
 // the bridge does not know the subflows: SubflowExecutions decides when none are running. the quiescence and suspension members are called
 // with the SubflowExecutions' lock held, which guards their fields, so whether a suspension is requested and every subflow's status
-// are read in one step. the bridge's own lock guards the sync fields.
+// are read in one step. the bridge's own lock guards the sync fields, as a delivery waits for a sync without the SubflowExecutions' lock.
+// RequestSync, SyncStarted and SyncCompleted are called with that lock held too, so the subflows waiting for a sync are the Syncing ones.
 // the bridge does not know about disposal: the StateMachine stops passing on the host's calls, so whoever waits here never continues
 internal sealed class HostBridge
 {

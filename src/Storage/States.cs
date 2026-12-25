@@ -198,8 +198,9 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         {
             // a wait's subflow is marked ready and its timeout removed in one step under the same lock (see Messages.Resolve), so the two together miss neither
             var minimumTimeout = TimeoutsManager.MinimumTimeout;
-            var anyReady = SubflowExecutions.Count(status => status == SubflowExecutionStatus.Ready) > 0;
-            return new SerializedStateMachine(GetBytes(), ResumeAt: anyReady ? DateTime.UtcNow : minimumTimeout);
+            // a Syncing subflow only waits for a snapshot to be persisted, so from this one it runs on at once, as a Ready one does
+            var anyToRun = SubflowExecutions.Count(status => status is SubflowExecutionStatus.Ready or SubflowExecutionStatus.Syncing) > 0;
+            return new SerializedStateMachine(GetBytes(), ResumeAt: anyToRun ? DateTime.UtcNow : minimumTimeout);
         }
     }
 
@@ -216,11 +217,11 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         lock (_lock)
         {
             var snapshot = Serialize();
-            _hostBridge.SyncStarted();
+            SubflowExecutions.SyncStarted();
             return snapshot;
         }
     }
 
     // the host has persisted the snapshot of the last StartSync
-    public void CompleteSync() => _hostBridge.SyncCompleted();
+    public void CompleteSync() => SubflowExecutions.SyncCompleted();
 }

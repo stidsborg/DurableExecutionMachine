@@ -86,6 +86,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         _ = RunFlow(flow, param);
     }
 
+    /// <summary>
+    /// Requests a suspension and completes when no subflow is running: each one is waiting, done, held as its wait is over, or waiting for a sync.
+    /// The subflows are held until <see cref="ResumeAfterSuspend"/>, also those whose sync completes in the meantime.
+    /// A host that gets a sync request can suspend the machine before it calls <see cref="StartSync"/>: the subflows still running then
+    /// go on to their next wait or sync first, so the snapshot contains their progress too.
+    /// The suspension does not sync, so <see cref="IsSyncRequested"/> may be true when it completes.
+    /// </summary>
     public async Task Suspend()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -104,7 +111,8 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// Completes at once if either already holds.
     /// The host calls it repeatedly: on a sync request it syncs (<see cref="StartSync"/>, persist, <see cref="CompleteSync"/>),
     /// and it stops once the status is not <see cref="StateMachineStatus.Running"/> and no sync is requested.
-    /// A subflow waiting for a sync counts as running, so it holds back quiescence until the host syncs.
+    /// A subflow waiting for a sync counts as running, so it holds back quiescence until the host syncs, unless a suspension is requested
+    /// (see <see cref="Suspend"/>).
     /// The result holds <see cref="Status"/> and <see cref="IsSyncRequested"/> as read when it completes, so a subflow woken in the meantime
     /// may already have made the status <see cref="StateMachineStatus.Running"/>.
     /// </summary>
@@ -132,6 +140,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     /// <summary>
     /// The snapshot returned by the last <see cref="StartSync"/> is persisted: the subflows and deliveries waiting for it continue.
+    /// During a suspension the subflows are held until <see cref="ResumeAfterSuspend"/>.
     /// </summary>
     public void CompleteSync()
     {
@@ -147,7 +156,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     /// A <see cref="Delivery.Synced"/> that is still waiting for a sync fails too.
     /// The flow does not see the disposal: a subflow at a wait, also one for a flush, never continues, so its finally blocks don't run.
     /// Flow code that is running is not stopped, but continues until its next wait. To avoid that, <see cref="Suspend"/> the machine first.
-    /// A subflow waiting for a flush still counts as running, so <see cref="NextQuiescenceOrSync"/> and <see cref="Quiescence"/> might
+    /// Unless a suspension is requested, a subflow waiting for a flush still counts as running, so <see cref="NextQuiescenceOrSync"/> and <see cref="Quiescence"/> might
     /// never complete: the host stops waiting for them before it disposes the machine.
     /// Like <see cref="StartSync"/> and <see cref="CompleteSync"/>, it is not called concurrently with them.
     /// </summary>

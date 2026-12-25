@@ -97,7 +97,14 @@ public class SubflowExecution
         }
     }
 
-    // ends a wait begun with MarkWaiting: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
+    // for a subflow that is Syncing: the sync it waits for has completed, so it is ready, as after any other wait (see SubflowExecutions.SyncCompleted)
+    internal void MarkSynced()
+    {
+        lock (_lock)
+            _currentStatus = Ready;
+    }
+
+    // ends a wait begun with MarkWaiting or WaitForSync: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
     private async Task ResumeAfterWait()
     {
         Task released;
@@ -160,20 +167,23 @@ public class SubflowExecution
     }
 
     // requests a sync and waits until the host has persisted one that contains every state written before this call.
-    // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes.
+    // the subflow is Syncing meanwhile. that counts as running unless a suspension is requested: the subflow cannot go on before the host
+    // has synced, so the suspension can complete first, and the host can then take a snapshot with no subflow running.
+    // if the sync completes during a suspension, the subflow is held until the suspension is released.
     // it never returns if the machine is disposed first, so the flow does not see the disposal
     public async Task WaitForSync()
     {
+        Task synced;
         lock (_lock)
         {
+            // Syncing and requested in one step: a sync that starts now covers either both or neither (see SubflowExecutions.SyncStarted),
+            // and a host whose suspension this completes sees the request
             _currentStatus = Syncing;
+            synced = _hostBridge.RequestSync();
+            _subflowExecutions.SignalIfAllSuspended();
         }
 
-        await _hostBridge.RequestSync();
-
-        lock (_lock)
-        {
-            _currentStatus = Executing;
-        }
+        await synced;
+        await ResumeAfterWait();
     }
 }

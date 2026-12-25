@@ -38,6 +38,19 @@ The parent of a `Context.WhenAny` does not wait for the winner, only for the joi
 itself as the winner and cancels the losers, before it is removed from `SubflowExecutions`. The cancellation marks the
 losers' waits Ready before it returns, so here too a subflow that is about to run always counts as running.
 
+## A sync marks the subflows it covers Ready before it completes
+
+A subflow that waits for a sync is Syncing. It becomes so and requests the sync in one step under the
+`SubflowExecutions` lock, and `SubflowExecutions.SyncStarted` takes the Syncing subflows under the same lock. So a sync
+covers exactly the subflows that wait for it, and one that becomes Syncing while a sync is in progress waits for the next.
+
+`SubflowExecutions.SyncCompleted` marks the covered subflows Ready before their waits complete. From then on they are
+like any other subflow whose wait is over: a suspension holds them, and a release hands them over, even before their
+continuations have run.
+
+While a suspension is requested a Syncing subflow does not count as running, as it cannot go on until the host syncs.
+Otherwise it does, so the host does not treat the machine as quiescent while a sync is outstanding.
+
 ## The epoch only moves forward
 
 `WaitEpoch` goes up when a waker resolves the wait (`MarkReady` with the current epoch) and when the subflow runs again
@@ -68,7 +81,8 @@ writes it.
 
 ## A snapshot never misses a wake-up that is due
 
-`States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
+`States.Serialize` gives `ResumeAt` as now if any subflow is Ready or Syncing, and otherwise as the earliest registered
+timeout. A Syncing subflow only waits for a snapshot to be persisted, so from the snapshot it can run on at once.
 `Messages.Resolve` stores a wait's result, marks its subflow Ready and removes its timeout in one `States.Lock`, which
 `Serialize` also takes. So a snapshot sees either the timeout or the Ready subflow, and never the result without the
 Ready subflow.

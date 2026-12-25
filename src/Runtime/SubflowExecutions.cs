@@ -6,7 +6,9 @@ namespace DurableExecutionMachine.Runtime;
 // the subflow executing the current code is in an AsyncLocal, so Context methods such as Delay and Capture can find it.
 // counts the subflows (Total) and the stopped ones (Running is Total minus those), both as their statuses say.
 // a subflow at a wait is Waiting until its wait is over, then Ready until it runs again (Executing).
+// a subflow that waits for a sync is Syncing until the sync has completed, then Ready as after a wait.
 // a Ready subflow is stopped only while a suspension holds it, otherwise it is about to run.
+// a Syncing subflow is likewise stopped only while a suspension is requested, otherwise it holds back quiescence until the host syncs.
 // a suspension is complete when none are running
 public class SubflowExecutions
 {
@@ -19,6 +21,8 @@ public class SubflowExecutions
     private readonly HostBridge _hostBridge;
     // shared by all the subflows of the state machine
     private readonly TimeoutsManager _timeoutsManager;
+    // the subflows waiting for the sync in progress, if any
+    private IReadOnlyList<SubflowExecution> _coveredBySync = [];
 
     internal SubflowExecutions(TimeoutsManager timeoutsManager, HostBridge hostBridge)
     {
@@ -88,7 +92,7 @@ public class SubflowExecutions
             lock (Lock)
             {
                 var held = _hostBridge.IsSuspensionRequested;
-                return Count(status => status != Waiting && !(status == Ready && held));
+                return Count(status => status != Waiting && !(held && status is Ready or Syncing));
             }
         }
     }
@@ -97,8 +101,8 @@ public class SubflowExecutions
     internal bool AllSuspended => Running == 0;
 
     // called whenever Running may have dropped to zero: a subflow has stopped running by changing its own status, i.e. to Waiting
-    // (see SubflowExecution.MarkWaiting) or to Ready while a suspension is requested (see SubflowExecution.SuspendIfNeeded),
-    // a subflow has completed, or a suspension has been requested, which holds the Ready subflows.
+    // (see SubflowExecution.MarkWaiting), or to Ready or Syncing while a suspension is requested (see SubflowExecution.SuspendIfNeeded
+    // and WaitForSync), a subflow has completed, or a suspension has been requested, which stops the Ready and Syncing subflows.
     // all of these only lower Running, so checking afterwards cannot miss the moment none are running.
     // may be called with the lock held, so this takes the lock again, which is fine as the lock is reentrant
     internal void SignalIfAllSuspended()
@@ -108,7 +112,7 @@ public class SubflowExecutions
                 _hostBridge.SignalQuiescent();
     }
 
-    // Ready subflows are held from now on, so they no longer count as running
+    // Ready subflows are held from now on, so they no longer count as running, and neither do the Syncing ones
     internal void RequestSuspension()
     {
         lock (Lock)
@@ -120,7 +124,7 @@ public class SubflowExecutions
 
     // hands every Ready subflow over, then lifts the suspension, which lets the held subflows continue.
     // a handed over subflow runs to its next wait, even if a suspension is requested again before its continuation runs.
-    // a Waiting subflow is not touched, so a later suspension can hold it once its wait is over
+    // a Waiting or Syncing subflow is not touched, so a later suspension can hold it once its wait is over
     internal void Release()
     {
         lock (Lock)
@@ -132,6 +136,29 @@ public class SubflowExecutions
                 subflow.MarkExecuting();
 
             _hostBridge.ReleaseSuspension();
+        }
+    }
+
+    // the starting sync covers the subflows that are Syncing now. one that becomes Syncing later waits for the next sync
+    internal void SyncStarted()
+    {
+        lock (Lock)
+        {
+            _coveredBySync = WithStatus(Syncing);
+            _hostBridge.SyncStarted();
+        }
+    }
+
+    // the covered subflows are ready before their waits complete, so a release that comes before their continuations run hands them over
+    internal void SyncCompleted()
+    {
+        lock (Lock)
+        {
+            foreach (var subflow in _coveredBySync)
+                subflow.MarkSynced();
+
+            _coveredBySync = [];
+            _hostBridge.SyncCompleted();
         }
     }
 
