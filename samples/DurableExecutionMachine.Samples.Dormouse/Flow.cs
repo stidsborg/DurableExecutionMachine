@@ -87,41 +87,10 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         try
         {
             run(stm);
-            Task? suspension = null;
-            while (true)
-            {
-                var (status, syncRequested) = await stm.NextQuiescenceOrSync();
-                if (syncRequested)
-                {
-                    // the other parts of the flow go on to their next wait or sync first, as the turn ends here and what they are in the middle of
-                    // would be lost: its side effects would happen again in the next turn
-                    await stm.Suspend();
-                    // the sync completes when Wolverine commits the state, i.e. when the handler returns, so the turn ends here.
-                    // the sync is never completed in this machine: the flow runs on in the next turn, from the committed state
-                    State = stm.StartSync().States;
-                    await bus.PublishAsync(new Continue(Id!));
-                    return;
-                }
-
-                if (status == StateMachineStatus.Running)
-                    continue;
-
-                if (suspension is not null || status == StateMachineStatus.Completed)
-                    break;
-
-                // a timeout that has expired, e.g. the one a Continue was scheduled for, fires on the machine's timer. the turn waits for it,
-                // as the next turn would otherwise find it just as unfired
-                if (stm.Serialize().ResumeAt <= DateTime.UtcNow)
-                {
-                    await Task.Delay(1);
-                    continue;
-                }
-
-                // the suspension is only requested once no subflow is running, as a requested suspension holds a subflow at its next wait,
-                // even one whose message is already in the inbox.
-                // not awaited, as a timeout may wake the flow just before it, and the flow may then request a sync, which the loop handles
-                suspension = stm.Suspend();
-            }
+            await stm.NextQuiescenceOrSync();
+            // the turn ends here, also when the flow asks for a sync: the parts of it still running go on to their next wait or sync first,
+            // so the snapshot contains their progress
+            await stm.Suspend();
         }
         finally
         {
@@ -136,9 +105,13 @@ public abstract class Flow<T1> : Saga where T1 : notnull
             return;
         }
 
+        // a sync is never completed in this machine: it is done when Wolverine commits the state, i.e. when the handler returns.
+        // the flow then runs on in the next turn, from the committed state, as resumeAt is now while a sync is pending
         (State, var resumeAt) = stm.Serialize();
+        if (resumeAt <= DateTime.UtcNow)
+            await bus.PublishAsync(new Continue(Id!));
         // scheduled by every turn, also when an earlier one did so for the same timeout: a Continue that finds nothing to do is harmless
-        if (resumeAt is { } at)
+        else if (resumeAt is { } at)
             await bus.ScheduleAsync(new Continue(Id!), at);
     }
 
