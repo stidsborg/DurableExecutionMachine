@@ -44,9 +44,6 @@ public class Context
                 else
                     _states.SetState(id, result, result.GetType(), removeDescendants: true);
 
-                if (flush)
-                    await _subflowExecutions.Current.WaitForSync();
-                 
                 return result;
             }
             catch (FatalWorkflowException e)
@@ -62,6 +59,12 @@ public class Context
                 if (e.GetType() == typeof(OperationCanceledException))
                     throw;
                 throw workflowException;
+            }
+            finally
+            {
+                // for a failure as for a result: it is stored by now, and the flow does not see it before it is synced
+                if (flush)
+                    await _subflowExecutions.Current.WaitForSync();
             }
         }
         
