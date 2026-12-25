@@ -1,6 +1,7 @@
 using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
+using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Hosting;
 
@@ -44,7 +45,22 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     //can this work with multiple threads?
     public bool IsCompleted => _flowTask.IsCompleted;
-    public TResult Completion() => _flowTask.Result;
+
+    /// <summary>
+    /// The flow's result. If the flow threw, it throws a <see cref="FatalWorkflowException"/> for the flow's exception, also for a cancellation.
+    /// If that is one already, e.g. from a failed <c>Capture</c>, it is thrown as it is.
+    /// </summary>
+    public TResult Completion()
+    {
+        try
+        {
+            return _flowTask.GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is not FatalWorkflowException)
+        {
+            throw FatalWorkflowException.CreateNonGeneric(e);
+        }
+    }
 
     /// <summary>
     /// <see cref="StateMachineStatus.Completed"/> once the flow has returned or thrown, otherwise <see cref="StateMachineStatus.Quiescent"/>
@@ -54,8 +70,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         get
         {
-            // completed once the root subflow is gone: it signals quiescence when it is removed, which is before the flow's task completes
-            if (_flowTask is { } flowTask && (flowTask.IsCompleted || _subflowExecutions.Total == 0))
+            if (_flowTask is { IsCompleted: true })
                 return StateMachineStatus.Completed;
 
             return _subflowExecutions.AllSuspended ? StateMachineStatus.Quiescent : StateMachineStatus.Running;
@@ -68,7 +83,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         ArgumentNullException.ThrowIfNull(param);
 
         _states.SetState(_paramId, param, typeof(TParam), removeDescendants: false);
-        _flowTask = RunFlow(flow, param);
+        _ = RunFlow(flow, param);
     }
 
     public async Task Suspend()
@@ -154,7 +169,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         if (!_states.TryGet<TParam>(_paramId, out var param))
             throw new InvalidOperationException("No stored parameter found - did you mean to call Start(flow, param) to begin a new execution?");
 
-        _flowTask = RunFlow(flow, param);
+        _ = RunFlow(flow, param);
     }
     
     /// <summary>
@@ -191,17 +206,15 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
     }
     
-    private async Task<TResult> RunFlow(TFlow flow, TParam param)
+    // the flow's task completes before the root subflow is removed, which signals quiescence, so a host woken by it sees the flow as completed
+    private async Task RunFlow(TFlow flow, TParam param)
     {
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
-        try
-        {
-            return await _startFlow(flow, param, Context);
-        }
-        finally
-        {
-            _subflowExecutions.Completed(subflow);
-        }
+        // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task.
+        // Completion passes it on to the host, so the wait for the task ignores it
+        _flowTask = Safe.Try(() => _startFlow(flow, param, Context), onError: Task.FromException<TResult>);
+        await Safe.Try(() => _flowTask);
+        _subflowExecutions.Completed(subflow);
     }
 }

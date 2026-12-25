@@ -26,4 +26,17 @@ internal static class Safe
             // ignored
         }
     }
+
+    // an exception is thrown away, also one from the task
+    public static async Task Try(Func<Task> f)
+    {
+        try
+        {
+            await f();
+        }
+        catch
+        {
+            // ignored
+        }
+    }
 }
