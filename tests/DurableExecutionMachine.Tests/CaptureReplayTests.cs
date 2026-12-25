@@ -93,6 +93,39 @@ public class CaptureReplayTests
         Assert.IsFalse(workRan);
     }
 
+    [TestMethod]
+    public async Task Capture_ThrowsItsFailure_OnlyAfterASync_WhenFlushIsTrue()
+    {
+        var states = TestHost.NewStates();
+        var ctx = CreateContext(states);
+        int Fail() => throw new InvalidOperationException("boom");
+
+        var capture = ctx.Capture(Fail);
+
+        Assert.IsTrue(states.IsFlushRequested, "the failure waits for a sync");
+        Assert.IsFalse(capture.IsCompleted, "the flow does not see the failure before it is synced");
+        states.StartSync();
+        states.CompleteSync();
+
+        await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(
+            () => capture.WaitAsync(TimeSpan.FromSeconds(5))
+        );
+    }
+
+    [TestMethod]
+    public async Task Capture_ThrowsItsFailure_WithoutRequestingASync_WhenFlushIsFalse()
+    {
+        var states = TestHost.NewStates();
+        var ctx = CreateContext(states);
+        int Fail() => throw new InvalidOperationException("boom");
+
+        await Assert.ThrowsExactlyAsync<FatalWorkflowException<InvalidOperationException>>(
+            () => ctx.Capture(Fail, flush: false).WaitAsync(TimeSpan.FromSeconds(5))
+        );
+
+        Assert.IsFalse(states.IsFlushRequested);
+    }
+
     private static Context CreateContext(States states)
     {
         var subflowExecutions = states.SubflowExecutions;
