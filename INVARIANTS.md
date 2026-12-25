@@ -68,7 +68,10 @@ writes it.
 
 ## A snapshot never misses a wake-up that is due
 
-`States.Serialize` gives `ResumeAt` as now if any subflow is Ready, and otherwise as the earliest registered timeout.
+`States.Serialize` gives `ResumeAt` as now unless every subflow is Waiting, and then as the earliest registered timeout.
+It reads the statuses before the timeouts. A subflow registers its timeout before it is Waiting, so once all are seen
+Waiting, all their timeouts are registered.
+
 `Messages.Resolve` stores a wait's result, marks its subflow Ready and removes its timeout in one `States.Lock`, which
 `Serialize` also takes. So a snapshot sees either the timeout or the Ready subflow, and never the result without the
 Ready subflow.
