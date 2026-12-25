@@ -86,15 +86,19 @@ internal class Messages
         // deliver before counting as suspended so the subscription's writes to states happen before a sync can observe all subflows suspended
         DeliverMatchingMessages();
 
-        // registered after delivering, so a message already in the inbox wins over a timeout that is already due
-        if (timeoutAt is not null)
-            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, () =>
-                Resolve(
-                    messageId,
-                    storeResult: () => _states.SetNull(messageId, removeDescendants: false),
-                    complete: () => tcs.SetResult(null)
-                )
-            );
+        void TimeOut() => Resolve(
+            messageId,
+            storeResult: () => _states.SetNull(messageId, removeDescendants: false),
+            complete: () => tcs.SetResult(null)
+        );
+
+        // after delivering, so a message already in the inbox wins over a timeout that is already due.
+        // a due timeout, e.g. one that passed while the machine was persisted, ends the wait here rather than on the timer. so the subflow
+        // is never waiting, and a suspension waits for it to run on instead of completing before the timer fires
+        if (timeoutAt <= _utcNow())
+            TimeOut();
+        else if (timeoutAt is not null)
+            _timeoutsManager.RegisterTimeout(timeoutId, timeoutAt.Value, TimeOut);
 
         await using var cancellation = cancellationToken.Register(() =>
             Resolve(
