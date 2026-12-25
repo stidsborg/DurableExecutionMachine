@@ -1,61 +1,38 @@
 using Dormouse.Messages;
 using DurableExecutionMachine.Flows;
-using Microsoft.Extensions.Logging;
 
 namespace Dormouse;
 
 /// <summary>
-/// The order saga written as straight-line code: the order is paid and shipped, in either order, unless it times out first.
+/// The order saga written as straight-line code: the order is paid and then shipped.
+/// If the payment or the shipment takes too long, what was done so far is undone and the order is cancelled.
 /// Run is replayed from the start on every message, and the captures make its side effects happen once.
 /// </summary>
-public class OrderFlow : Flow<StartOrder, PaymentReceived, OrderShipped, OrderTimeout>
+public class OrderFlow : Flow<StartOrder, PaymentReceived, OrderShipped>
 {
     protected override async Task Run(StartOrder start, Context ctx)
     {
         var orderId = start.OrderId;
 
-        await ctx.Capture(async () =>
+        await Publish(ctx, new RequestPayment(orderId));
+        if (await ctx.Message<PaymentReceived>(timeout: TimeSpan.FromSeconds(5)) is not { } payment)
         {
-            Console.WriteLine($"  [flow] started order {orderId} for {start.Item}, scheduling its timeout");
-            // a TimeoutMessage is scheduled, so this wakes the flow up after its delay
-            await Bus.PublishAsync(new OrderTimeout(orderId));
-            return new Unit();
-        });
-
-        // a message that is not waited for yet stays in the inbox, so a shipment that arrives before the payment is still received
-        if (await ctx.Message<object>(m => m is PaymentReceived or OrderTimeout) is not PaymentReceived payment)
-        {
-            await Log(ctx, $"order {orderId} timed out before it was paid, abandoning it");
+            await Publish(ctx, new CancelOrder(orderId));
             return;
         }
-        await Log(ctx, $"order {orderId} paid with {payment.Amount} EUR");
 
-        if (await ctx.Message<object>(m => m is OrderShipped or OrderTimeout) is not OrderShipped shipped)
+        await Publish(ctx, new ShipOrder(orderId, start.Item));
+        if (await ctx.Message<OrderShipped>(timeout: TimeSpan.FromSeconds(5)) is null)
         {
-            await Log(ctx, $"order {orderId} timed out before it was shipped, abandoning it");
+            await Publish(ctx, new RefundPayment(orderId, payment.Amount));
+            await Publish(ctx, new CancelOrder(orderId));
             return;
         }
-        await Log(ctx, $"order {orderId} shipped with tracking {shipped.TrackingNumber}");
 
-        await ctx.Capture(async () =>
-        {
-            await Bus.PublishAsync(new OrderCompleted(orderId));
-            return new Unit();
-        });
+        await Publish(ctx, new OrderCompleted(orderId));
     }
 
-    // written from a capture, as a line written outside of one would be written again on every replay
-    private static Task Log(Context ctx, string line)
-        => ctx.Capture(() =>
-        {
-            Console.WriteLine($"  [flow] {line}");
-            return new Unit();
-        });
-}
-
-// an ordinary Wolverine handler, outside of the flow, for the message the flow publishes when the order is done
-public static class OrderCompletedHandler
-{
-    public static void Handle(OrderCompleted completed, ILogger<OrderCompleted> logger)
-        => logger.LogInformation("Order {Id} is complete, sending the receipt", completed.OrderId);
+    // published from a capture, as a message published outside of one would be published again on every replay
+    private Task Publish<T>(Context ctx, T message)
+        => ctx.Capture(async () => await Bus.PublishAsync(message));
 }

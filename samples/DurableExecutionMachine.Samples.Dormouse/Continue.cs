@@ -6,7 +6,8 @@ using Wolverine.Persistence.Sagas;
 namespace Dormouse;
 
 /// <summary>
-/// Sent by a flow to itself when a turn ends at a sync point, so the next turn runs on from the committed state.
+/// Sent by a flow to itself when a turn ends at a sync point, so the next turn runs on from the committed state,
+/// and scheduled when a turn ends while the flow waits with a timeout, so a turn runs when the timeout expires.
 /// It is published with the turn's message context, so it is committed together with the state, and it carries only the flow's id:
 /// the state is the saga's, and a copy here could overwrite progress made by a message handled in between.
 /// </summary>

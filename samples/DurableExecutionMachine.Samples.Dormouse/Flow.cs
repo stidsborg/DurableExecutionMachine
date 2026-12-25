@@ -14,10 +14,10 @@ namespace Dormouse;
 /// sends itself a <see cref="Continue"/>, which is committed with it. The next turn runs on from the committed state.
 /// </summary>
 /// <remarks>
-/// A turn ends when the machine's suspension completes, and that only waits for flow code that is running. A wait woken up by a timer
-/// or by the join of a <c>WhenAll</c>/<c>WhenAny</c> is not counted as running until it resumes, so the turn can end before it does,
-/// and the flow then does not move on until its next message. So flows hosted here only use <c>Capture</c> and <c>Message</c>, and timeouts
-/// are messages Wolverine schedules (see <see cref="Messages.OrderTimeout"/>).
+/// The machine is gone between turns, and its timer with it. So a turn that ends while the flow waits with a timeout schedules a
+/// <see cref="Continue"/> for when the timeout expires, which is also committed with the state.
+/// Two turns of the same flow must not overlap, as both would run on from the same state: progress would be lost and side effects repeated.
+/// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
 /// </remarks>
 public abstract class Flow<T1> : Saga where T1 : notnull
 {
@@ -87,11 +87,15 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         try
         {
             run(stm);
+            Task? suspension = null;
             while (true)
             {
                 var (status, syncRequested) = await stm.NextQuiescenceOrSync();
                 if (syncRequested)
                 {
+                    // the other parts of the flow go on to their next wait or sync first, as the turn ends here and what they are in the middle of
+                    // would be lost: its side effects would happen again in the next turn
+                    await stm.Suspend();
                     // the sync completes when Wolverine commits the state, i.e. when the handler returns, so the turn ends here.
                     // the sync is never completed in this machine: the flow runs on in the next turn, from the committed state
                     State = stm.StartSync().States;
@@ -99,14 +103,25 @@ public abstract class Flow<T1> : Saga where T1 : notnull
                     return;
                 }
 
-                // the suspension is only requested once no subflow is running, as a requested suspension holds a subflow at its next wait,
-                // even one whose message is already in the inbox
-                if (status != StateMachineStatus.Running)
-                    break;
-            }
+                if (status == StateMachineStatus.Running)
+                    continue;
 
-            // completes at once: only a message wakes a flow hosted here (see the remarks), and none is delivered during the turn
-            await stm.Suspend();
+                if (suspension is not null || status == StateMachineStatus.Completed)
+                    break;
+
+                // a timeout that has expired, e.g. the one a Continue was scheduled for, fires on the machine's timer. the turn waits for it,
+                // as the next turn would otherwise find it just as unfired
+                if (stm.Serialize().ResumeAt <= DateTime.UtcNow)
+                {
+                    await Task.Delay(1);
+                    continue;
+                }
+
+                // the suspension is only requested once no subflow is running, as a requested suspension holds a subflow at its next wait,
+                // even one whose message is already in the inbox.
+                // not awaited, as a timeout may wake the flow just before it, and the flow may then request a sync, which the loop handles
+                suspension = stm.Suspend();
+            }
         }
         finally
         {
@@ -116,9 +131,15 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         // the machine is disposed while suspended, so nothing in it runs after the state has been taken
         outcome.Failure?.Throw();
         if (outcome.Completed)
+        {
             MarkCompleted();
-        else
-            State = stm.Serialize().States;
+            return;
+        }
+
+        (State, var resumeAt) = stm.Serialize();
+        // scheduled by every turn, also when an earlier one did so for the same timeout: a Continue that finds nothing to do is harmless
+        if (resumeAt is { } at)
+            await bus.ScheduleAsync(new Continue(Id!), at);
     }
 
     private static StateMachineFactory<Flow<T1>, T1, Unit> Factory { get; } = new(

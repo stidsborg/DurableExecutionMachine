@@ -16,7 +16,13 @@ builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 
 // no persistence is configured, so Wolverine falls back to in-memory saga storage.
 // swapping in Marten or EF Core makes the flows durable, as the saga is all there is to store
-builder.Services.AddWolverine(opts => opts.ApplicationAssembly = typeof(OrderFlow).Assembly);
+builder.Services.AddWolverine(opts =>
+{
+    opts.ApplicationAssembly = typeof(OrderFlow).Assembly;
+    // one message at a time, as the in-memory saga storage does not detect that two turns of the same flow overlap:
+    // a reply handled at the same time as a Continue would be lost
+    opts.PublishAllMessages().ToLocalQueue("orders").Sequential();
+});
 
 using var host = builder.Build();
 await host.StartAsync();
@@ -45,25 +51,17 @@ void ShowState(string id)
         flow is null ? "(none - completed or never started)" : $"{flow.State?.Length ?? 0} bytes");
 }
 
-log.LogInformation("=== order-1: shipped before it is paid, and completes ===");
+log.LogInformation("=== order-1: paid and shipped ===");
 await Send(new StartOrder("order-1", "Coffee grinder"));
 ShowState("order-1");
 
-await Send(new OrderShipped("order-1", "TRACK-123"));
-ShowState("order-1");
-
-await Send(new PaymentReceived("order-1", 249.95m));
-ShowState("order-1");
-
-log.LogInformation("=== order-2: paid, but times out before it is shipped ===");
+log.LogInformation("=== order-2: paid, but never shipped, so it is refunded and cancelled ===");
 await Send(new StartOrder("order-2", "Kettle"));
-await Send(new PaymentReceived("order-2", 49.95m));
 ShowState("order-2");
 
-// the OrderTimeouts published when the orders started are delivered after 5 seconds. the one for order-1 is dropped as its saga is gone
-log.LogInformation("Waiting for the scheduled OrderTimeouts...");
+// the flow waits 5 seconds for the shipment. the Continues scheduled for order-1 are dropped as its saga is gone
+log.LogInformation("Waiting for order-2 to time out...");
 await Task.Delay(TimeSpan.FromSeconds(7));
-ShowState("order-1");
 ShowState("order-2");
 
 await host.StopAsync();
