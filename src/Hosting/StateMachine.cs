@@ -54,8 +54,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         get
         {
-            // completed once the root subflow is gone: it signals quiescence when it is removed, which is before the flow's task completes
-            if (_flowTask is { } flowTask && (flowTask.IsCompleted || _subflowExecutions.Total == 0))
+            if (_flowTask is { IsCompleted: true })
                 return StateMachineStatus.Completed;
 
             return _subflowExecutions.AllSuspended ? StateMachineStatus.Quiescent : StateMachineStatus.Running;
@@ -68,7 +67,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         ArgumentNullException.ThrowIfNull(param);
 
         _states.SetState(_paramId, param, typeof(TParam), removeDescendants: false);
-        _flowTask = RunFlow(flow, param);
+        _ = RunFlow(flow, param);
     }
 
     public async Task Suspend()
@@ -154,7 +153,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         if (!_states.TryGet<TParam>(_paramId, out var param))
             throw new InvalidOperationException("No stored parameter found - did you mean to call Start(flow, param) to begin a new execution?");
 
-        _flowTask = RunFlow(flow, param);
+        _ = RunFlow(flow, param);
     }
     
     /// <summary>
@@ -191,17 +190,17 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
     }
     
-    private async Task<TResult> RunFlow(TFlow flow, TParam param)
+    // the flow's task completes before the root subflow is removed, which signals quiescence, so a host woken by it sees the flow as completed
+    private async Task RunFlow(TFlow flow, TParam param)
     {
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
-        try
-        {
-            return await _startFlow(flow, param, Context);
-        }
-        finally
-        {
-            _subflowExecutions.Completed(subflow);
-        }
+        _flowTask = InvokeFlow(flow, param);
+        // WhenAny, as it does not throw if the flow does: the exception stays in the flow's task
+        await Task.WhenAny(_flowTask);
+        _subflowExecutions.Completed(subflow);
     }
+
+    // async, so an exception from a flow that throws before it returns a task also ends up in the flow's task
+    private async Task<TResult> InvokeFlow(TFlow flow, TParam param) => await _startFlow(flow, param, Context);
 }
