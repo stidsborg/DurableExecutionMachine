@@ -57,4 +57,32 @@ public class ResumeAtTests
         Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status, "the ready subflow is held by the suspension");
         stm.Dispose();
     }
+
+    [TestMethod]
+    public async Task ResumeAt_IsNow_UntilTheFlowIsWaiting()
+    {
+        var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stm = new StateMachineFactory<object, string, string>(
+            startFlow: async (_, _, ctx) =>
+            {
+                await ctx.Capture(async () =>
+                {
+                    await releaseCapture.Task;
+                    return 42;
+                });
+                return await ctx.Message<string>();
+            }
+        ).New();
+        stm.Start(new object(), "param");
+        Assert.IsTrue(stm.Serialize().ResumeAt <= DateTime.UtcNow, "the flow is in its capture");
+
+        releaseCapture.SetResult();
+        var requested = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(requested.IsSyncRequested);
+        Assert.IsTrue(stm.StartSync().ResumeAt <= DateTime.UtcNow, "the flow waits for the sync, and runs on from its snapshot");
+
+        stm.CompleteSync();
+        await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsNull(stm.Serialize().ResumeAt, "only a message can wake the flow");
+    }
 }

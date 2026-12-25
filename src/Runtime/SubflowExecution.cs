@@ -97,7 +97,7 @@ public class SubflowExecution
         }
     }
 
-    // ends a wait begun with MarkWaiting: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
+    // ends a wait begun with MarkWaiting or WaitForSync: returns with the subflow Executing, at once unless a suspension holds it, then once it is released
     private async Task ResumeAfterWait()
     {
         Task released;
@@ -160,20 +160,21 @@ public class SubflowExecution
     }
 
     // requests a sync and waits until the host has persisted one that contains every state written before this call.
-    // the subflow is Syncing meanwhile, which counts as running, so it holds back a suspension until the sync completes.
+    // the subflow is Syncing meanwhile. it does not hold back a suspension, as it cannot go on before the host has synced.
+    // a sync that completes during a suspension ends the wait like any other: the subflow is held until the suspension is released.
     // it never returns if the machine is disposed first, so the flow does not see the disposal
     public async Task WaitForSync()
     {
+        Task syncTask;
         lock (_lock)
         {
+            // in one step, so a host whose suspension this completes sees the request
             _currentStatus = Syncing;
+            syncTask = _hostBridge.RequestSync();
         }
 
-        await _hostBridge.RequestSync();
-
-        lock (_lock)
-        {
-            _currentStatus = Executing;
-        }
+        _subflowExecutions.SignalIfAllSuspended();
+        await syncTask;
+        await ResumeAfterWait();
     }
 }
