@@ -68,6 +68,31 @@ public class CaptureReplayTests
         );
     }
 
+    [TestMethod]
+    public async Task Capture_AwaitsWorkWithoutResult_AndDoesNotRunItAgain_OnReplay()
+    {
+        var firstStates = TestHost.NewStates().AutoSynced();
+        var firstRun = CreateContext(firstStates);
+        var workCompleted = false;
+        await firstRun.Capture(async () =>
+        {
+            await Task.Delay(10);
+            workCompleted = true;
+        });
+        Assert.IsTrue(workCompleted);
+
+        var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
+        var replay = CreateContext(replayStates);
+        var workRan = false;
+        await replay.Capture(async () =>
+        {
+            await Task.Yield();
+            workRan = true;
+        });
+
+        Assert.IsFalse(workRan);
+    }
+
     private static Context CreateContext(States states)
     {
         var subflowExecutions = states.SubflowExecutions;

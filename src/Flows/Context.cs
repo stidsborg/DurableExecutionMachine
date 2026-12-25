@@ -70,6 +70,14 @@ public class Context
     
     public Task<T> Capture<T>(Func<T> work, bool flush = true)
         => Capture(() => Task.FromResult(work()), flush);
+
+    // without this overload, work that returns a Task without a result matches Func<T> with T = Task: it is not awaited, and the task itself is stored
+    public Task Capture(Func<Task> work, bool flush = true)
+        => Capture(async () =>
+        {
+            await work();
+            return new Unit();
+        }, flush);
     
     // cancellationToken is meant for a token handed out by WhenAny, so a losing child stops waiting. its cancellation is not stored:
     // on replay the stored winner cancels the losers again. any other token would make a replay take a different path.
