@@ -7,6 +7,7 @@ namespace DurableExecutionMachine.Runtime;
 // counts the subflows (Total) and the stopped ones (Running is Total minus those), both as their statuses say.
 // a subflow at a wait is Waiting until its wait is over, then Ready until it runs again (Executing).
 // a Ready subflow is stopped only while a suspension holds it, otherwise it is about to run.
+// a subflow waiting for a sync is Syncing, which also counts as stopped only while a suspension is requested.
 // a suspension is complete when none are running
 public class SubflowExecutions
 {
@@ -88,7 +89,7 @@ public class SubflowExecutions
             lock (Lock)
             {
                 var held = _hostBridge.IsSuspensionRequested;
-                return Count(status => status != Waiting && !(status == Ready && held));
+                return Count(status => status != Waiting && !(held && status is Ready or Syncing));
             }
         }
     }
@@ -97,8 +98,9 @@ public class SubflowExecutions
     internal bool AllSuspended => Running == 0;
 
     // called whenever Running may have dropped to zero: a subflow has stopped running by changing its own status, i.e. to Waiting
-    // (see SubflowExecution.MarkWaiting) or to Ready while a suspension is requested (see SubflowExecution.SuspendIfNeeded),
-    // a subflow has completed, or a suspension has been requested, which holds the Ready subflows.
+    // (see SubflowExecution.MarkWaiting) or to Ready or Syncing while a suspension is requested
+    // (see SubflowExecution.SuspendIfNeeded and WaitForSync),
+    // a subflow has completed, or a suspension has been requested, which stops the Ready and Syncing subflows.
     // all of these only lower Running, so checking afterwards cannot miss the moment none are running.
     // may be called with the lock held, so this takes the lock again, which is fine as the lock is reentrant
     internal void SignalIfAllSuspended()
