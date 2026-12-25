@@ -1,3 +1,4 @@
+using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 
 namespace DurableExecutionMachine.Tests;
@@ -58,7 +59,7 @@ public class StateMachineStatusTests
     }
 
     [TestMethod]
-    public void Completion_ThrowsTheFlowsException_WhenFlowThrowsBeforeReturningATask()
+    public void Completion_ThrowsFatalWorkflowException_WhenFlowThrowsBeforeReturningATask()
     {
         var stm = new StateMachineFactory<Gates, string, string>(
             startFlow: (_, _, _) => throw new InvalidOperationException("boom")
@@ -66,8 +67,39 @@ public class StateMachineStatusTests
         stm.Start(new Gates(), "param");
 
         Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
-        var exception = Assert.ThrowsExactly<AggregateException>(() => stm.Completion());
-        Assert.AreEqual("boom", exception.InnerException?.Message);
+        var exception = Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
+        Assert.AreEqual("boom", exception.FlowErrorMessage);
+    }
+
+    [TestMethod]
+    public async Task Completion_ThrowsFatalWorkflowException_WhenFlowThrowsAfterAWait()
+    {
+        var stm = new StateMachineFactory<Gates, string, string>(
+            startFlow: async (_, _, ctx) =>
+            {
+                await ctx.Message<string>();
+                throw new InvalidOperationException("boom");
+            }
+        ).New();
+        stm.Start(new Gates(), "param");
+        stm.DeliverMessage("hello");
+        await WaitUntilCompleted(stm);
+
+        var exception = Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
+        Assert.AreEqual("boom", exception.FlowErrorMessage);
+    }
+
+    [TestMethod]
+    public async Task Completion_ThrowsTheCapturesException_WithoutWrappingItAgain()
+    {
+        string Fail() => throw new InvalidOperationException("boom");
+        var stm = new StateMachineFactory<Gates, string, string>(
+            startFlow: (_, _, ctx) => ctx.Capture(Fail, flush: false)
+        ).New();
+        stm.Start(new Gates(), "param");
+        await WaitUntilCompleted(stm);
+
+        Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
     }
 
     private static async Task WaitUntilCompleted(StateMachine<Gates, string, string> stm)

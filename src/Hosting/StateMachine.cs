@@ -45,7 +45,22 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     
     //can this work with multiple threads?
     public bool IsCompleted => _flowTask.IsCompleted;
-    public TResult Completion() => _flowTask.Result;
+
+    /// <summary>
+    /// The flow's result. If the flow threw, it throws a <see cref="FatalWorkflowException"/> for the flow's exception, also for a cancellation.
+    /// If that is one already, e.g. from a failed <c>Capture</c>, it is thrown as it is.
+    /// </summary>
+    public TResult Completion()
+    {
+        try
+        {
+            return _flowTask.GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is not FatalWorkflowException)
+        {
+            throw FatalWorkflowException.CreateNonGeneric(e);
+        }
+    }
 
     /// <summary>
     /// <see cref="StateMachineStatus.Completed"/> once the flow has returned or thrown, otherwise <see cref="StateMachineStatus.Quiescent"/>
@@ -196,7 +211,8 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
-        // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task
+        // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task.
+        // Completion passes it on to the host, so the wait for the task ignores it
         _flowTask = Safe.Try(() => _startFlow(flow, param, Context), onError: Task.FromException<TResult>);
         await Safe.Try(() => _flowTask);
         _subflowExecutions.Completed(subflow);
