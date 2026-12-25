@@ -93,6 +93,9 @@ public abstract class Flow<T1> : Saga where T1 : notnull
                 var (status, syncRequested) = await stm.NextQuiescenceOrSync();
                 if (syncRequested)
                 {
+                    // the other parts of the flow go on to their next wait or sync first, as the turn ends here and what they are in the middle of
+                    // would be lost: its side effects would happen again in the next turn
+                    await stm.Suspend();
                     // the sync completes when Wolverine commits the state, i.e. when the handler returns, so the turn ends here.
                     // the sync is never completed in this machine: the flow runs on in the next turn, from the committed state
                     State = stm.StartSync().States;
