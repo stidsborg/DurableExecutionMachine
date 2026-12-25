@@ -132,6 +132,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
 
     /// <summary>
     /// The snapshot returned by the last <see cref="StartSync"/> is persisted: the subflows and deliveries waiting for it continue.
+    /// During a suspension the subflows are held until <see cref="ResumeAfterSuspend"/>.
     /// </summary>
     public void CompleteSync()
     {
