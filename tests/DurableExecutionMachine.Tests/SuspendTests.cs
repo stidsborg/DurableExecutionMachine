@@ -35,4 +35,28 @@ public class SuspendTests
         CollectionAssert.IsSubsetOf(new[] { 1, 2 }, captured);
         Assert.IsFalse(stm.IsSyncRequested, "the sync covers both branches");
     }
+
+    [TestMethod]
+    public async Task CompleteSync_DuringASuspension_HoldsTheFlowUntilItIsReleased()
+    {
+        var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stm = new StateMachineFactory<object, string, string>(
+            startFlow: async (_, _, ctx) =>
+            {
+                await ctx.Capture(() => 42);
+                flowContinued.SetResult();
+                return await ctx.Message<string>();
+            }
+        ).New();
+        stm.Start(new object(), "param");
+        await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
+
+        stm.StartSync();
+        stm.CompleteSync();
+        Assert.IsFalse(flowContinued.Task.Wait(TimeSpan.FromMilliseconds(100)), "the suspension holds the flow");
+        Assert.AreEqual(StateMachineStatus.Quiescent, stm.Status);
+
+        stm.ResumeAfterSuspend();
+        await flowContinued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }
