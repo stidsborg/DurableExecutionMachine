@@ -1,6 +1,7 @@
 using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
+using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Hosting;
 
@@ -196,8 +197,8 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
         _flowTask = InvokeFlow(flow, param);
-        // WhenAny, as it does not throw if the flow does: the exception stays in the flow's task
-        await Task.WhenAny(_flowTask);
+        // if the flow throws, the exception stays in the flow's task
+        await Safe.Try(() => _flowTask);
         _subflowExecutions.Completed(subflow);
     }
 
