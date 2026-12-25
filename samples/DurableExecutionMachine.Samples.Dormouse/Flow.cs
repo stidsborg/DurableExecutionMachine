@@ -7,7 +7,8 @@ namespace Dormouse;
 
 /// <summary>
 /// A Wolverine saga whose Run method is a durable execution.
-/// Wolverine owns the durability: the saga's only state is the machine's serialized bytes, and Wolverine stores them when the handler returns.
+/// Wolverine owns the durability: the saga's only state is the machine's serialized bytes and its next wake-up, and Wolverine stores them
+/// when the handler returns.
 /// Each message is one turn. The machine is restored from the bytes, the message is delivered, the flow runs until every part of it
 /// waits for a message that has not arrived, and the machine is serialized back onto the saga.
 /// A turn also ends at a sync point, as the state is only persisted when the handler returns: the snapshot is put on the saga and the flow
@@ -15,7 +16,8 @@ namespace Dormouse;
 /// </summary>
 /// <remarks>
 /// The machine is gone between turns, and its timer with it. So a turn that ends while the flow waits with a timeout schedules a
-/// <see cref="Continue"/> for when the timeout expires, which is also committed with the state.
+/// <see cref="Continue"/> for when the timeout expires, which is also committed with the state. It does not if one that is on its way comes
+/// in time (see <see cref="WakeUpAt"/>).
 /// Two turns of the same flow must not overlap, as both would run on from the same state: progress would be lost and side effects repeated.
 /// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
 /// </remarks>
@@ -26,6 +28,10 @@ public abstract class Flow<T1> : Saga where T1 : notnull
 
     // the serialized machine
     public byte[]? State { get; set; }
+
+    // when the scheduled Continue that comes first is due, or null if none is on its way. in ticks, as a database may round a DateTime,
+    // and the Continue would then not be recognized when it arrives
+    public long? WakeUpAt { get; set; }
 
     private IMessageContext? _bus;
 
@@ -75,6 +81,11 @@ public abstract class Flow<T1> : Saga where T1 : notnull
             return Task.CompletedTask;
         }
 
+        // recognized by its time, as it can arrive a little early: the turn then has to schedule another for the same timeout.
+        // an earlier or later one is left over, or was sent at a sync point, and the one remembered is still on its way
+        if (message.WakeUpAt is not null && message.WakeUpAt == WakeUpAt)
+            WakeUpAt = null;
+
         return Turn(bus, Factory.Deserialize(State), stm => stm.Resume(this));
     }
 
@@ -110,9 +121,21 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         (State, var resumeAt) = stm.Serialize();
         if (resumeAt <= DateTime.UtcNow)
             await bus.PublishAsync(new Continue(Id!));
-        // scheduled by every turn, also when an earlier one did so for the same timeout: a Continue that finds nothing to do is harmless
         else if (resumeAt is { } at)
-            await bus.ScheduleAsync(new Continue(Id!), at);
+            await ScheduleWakeUp(at, bus);
+    }
+
+    // does nothing if a Continue that comes in time is on its way. were one scheduled by every turn, they would add up: each is a turn itself,
+    // so every message the flow has received would cost it a turn at each later timeout
+    private async Task ScheduleWakeUp(DateTime at, IMessageContext bus)
+    {
+        // one that is overdue may be lost, so it is not relied on. if it still arrives, it finds nothing to do
+        var isOnItsWay = WakeUpAt > DateTime.UtcNow.Ticks;
+        if (isOnItsWay && WakeUpAt <= at.Ticks)
+            return;
+
+        await bus.ScheduleAsync(new Continue(Id!, at.Ticks), at);
+        WakeUpAt = at.Ticks;
     }
 
     private static StateMachineFactory<Flow<T1>, T1, Unit> Factory { get; } = new(
