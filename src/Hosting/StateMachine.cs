@@ -196,12 +196,9 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     {
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
-        _flowTask = InvokeFlow(flow, param);
-        // if the flow throws, the exception stays in the flow's task
+        // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task
+        _flowTask = Safe.Try(() => _startFlow(flow, param, Context), onError: Task.FromException<TResult>);
         await Safe.Try(() => _flowTask);
         _subflowExecutions.Completed(subflow);
     }
-
-    // async, so an exception from a flow that throws before it returns a task also ends up in the flow's task
-    private async Task<TResult> InvokeFlow(TFlow flow, TParam param) => await _startFlow(flow, param, Context);
 }

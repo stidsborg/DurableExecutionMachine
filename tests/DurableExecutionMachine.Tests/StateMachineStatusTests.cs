@@ -57,6 +57,19 @@ public class StateMachineStatusTests
         Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
     }
 
+    [TestMethod]
+    public void Completion_ThrowsTheFlowsException_WhenFlowThrowsBeforeReturningATask()
+    {
+        var stm = new StateMachineFactory<Gates, string, string>(
+            startFlow: (_, _, _) => throw new InvalidOperationException("boom")
+        ).New();
+        stm.Start(new Gates(), "param");
+
+        Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
+        var exception = Assert.ThrowsExactly<AggregateException>(() => stm.Completion());
+        Assert.AreEqual("boom", exception.InnerException?.Message);
+    }
+
     private static async Task WaitUntilCompleted(StateMachine<Gates, string, string> stm)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
