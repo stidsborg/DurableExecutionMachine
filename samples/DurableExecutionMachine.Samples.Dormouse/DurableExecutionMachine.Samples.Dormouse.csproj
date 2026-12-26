@@ -9,9 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="WolverineFx" Version="6.28.0" />
+    <PackageReference Include="WolverineFx" Version="6.68.4" />
     <!-- Wolverine generates the handler glue code at runtime; this package supplies the compiler -->
-    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="6.28.0" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" Version="6.68.4" />
   </ItemGroup>
 
   <ItemGroup>
