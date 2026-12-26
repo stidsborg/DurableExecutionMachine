@@ -1,5 +1,6 @@
 using DurableExecutionMachine.Hosting;
 using DurableExecutionMachine.Runtime;
+using DurableExecutionMachine.Serialization;
 using DurableExecutionMachine.Storage;
 
 namespace DurableExecutionMachine.Tests;
@@ -29,7 +30,7 @@ internal static class TestHost
     {
         timeoutsManager ??= new TimeoutsManager();
         var hostBridge = new HostBridge();
-        return new States(new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
+        return new States(new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge, DefaultSerializer.Instance);
     }
 
     // as NewStates, restored from the bytes of an earlier run
@@ -37,7 +38,7 @@ internal static class TestHost
     {
         var timeoutsManager = new TimeoutsManager();
         var hostBridge = new HostBridge();
-        return States.Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
+        return States.Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge, DefaultSerializer.Instance);
     }
 
     // for tests that drive a bare States: syncs in the background whenever a sync is requested, for as long as the states live
