@@ -2,6 +2,8 @@ using System.Runtime.ExceptionServices;
 using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 using Wolverine;
+using Wolverine.Runtime;
+using Wolverine.Transports.Local;
 
 namespace Dormouse;
 
@@ -36,7 +38,7 @@ public abstract class Flow<T1> : Saga where T1 : notnull
     private IMessageContext? _bus;
 
     // the context of the message being handled. messages published with it are sent when the handler succeeds, so they are committed with the state
-    protected IMessageContext Bus
+    private IMessageContext Bus
         => _bus ?? throw new InvalidOperationException($"Flow '{Id}' has no message context: it is only set while a message is being handled");
 
     // how the flow of a turn ended. each turn has its own, as a turn that ends at a sync point leaves its machine behind,
@@ -50,6 +52,45 @@ public abstract class Flow<T1> : Saga where T1 : notnull
     private Outcome _outcome = new();
 
     protected abstract Task Run(T1 message, Context ctx);
+
+    /// <summary>
+    /// Sends a message once: from a capture, as one sent outside of a capture would be sent again on every replay.
+    /// The message is stored together with the state, so a crash does not lose it. If its own queue is in memory, it is therefore handled
+    /// on <see cref="FlowExtensions.OutgoingQueue"/> instead, without the settings of its own queue.
+    /// </summary>
+    protected Task Publish<T>(Context ctx, T message) where T : notnull
+    {
+        // checked outside of the capture, as a failure in it is stored: the flow would still fail once the application is corrected
+        if (message is ISendMyself)
+            throw new ArgumentException($"'{message.GetType()}' decides itself how it is sent, so a flow cannot ensure that it is stored", nameof(message));
+
+        var destinations = Bus.PreviewSubscriptions(message).Select(envelope => envelope.Destination!).ToList();
+        if (destinations.Find(IsInMemory) is { } inMemory && HasHandlersTiedToQueues(message.GetType()))
+            throw new InvalidOperationException(
+                $"'{message.GetType()}' would be lost in a crash: its handlers are tied to their queues, and '{inMemory}' is in memory. Make it durable with UseDurableInbox()");
+
+        return ctx.Capture(async () =>
+        {
+            if (!destinations.Any(IsInMemory))
+            {
+                await Bus.PublishAsync(message);
+                return;
+            }
+
+            foreach (var destination in destinations)
+            {
+                var endpoint = IsInMemory(destination) ? Bus.EndpointFor(FlowExtensions.OutgoingQueue) : Bus.EndpointFor(destination);
+                await endpoint.SendAsync(message);
+            }
+        });
+    }
+
+    private bool IsInMemory(Uri destination)
+        => ((MessageBus)Bus).Runtime.Endpoints.GetOrBuildSendingAgent(destination) is { IsDurable: false, Endpoint: LocalQueue };
+
+    // such a handler is not found on another queue
+    private bool HasHandlersTiedToQueues(Type message)
+        => ((WolverineRuntime)((MessageBus)Bus).Runtime).Handlers.ChainFor(message)?.ByEndpoint.Any() == true;
 
     // called both when no saga exists for the id and when one does, so the message either starts the flow or is delivered to it
     public Task StartOrHandle(T1 message, string sagaId, IMessageContext bus)

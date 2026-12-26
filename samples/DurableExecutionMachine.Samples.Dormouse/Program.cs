@@ -20,13 +20,6 @@ builder.Services.AddWolverine(opts =>
 {
     opts.ApplicationAssembly = typeof(OrderFlow).Assembly;
     opts.UseFlows(typeof(OrderFlow).Assembly);
-
-    // the messages the flow sends to others. it does not send them again after a crash, so they must be stored too
-    opts.LocalQueueFor<RequestPayment>().UseDurableInbox();
-    opts.LocalQueueFor<ShipOrder>().UseDurableInbox();
-    opts.LocalQueueFor<RefundPayment>().UseDurableInbox();
-    opts.LocalQueueFor<CancelOrder>().UseDurableInbox();
-    opts.LocalQueueFor<OrderCompleted>().UseDurableInbox();
 });
 
 using var host = builder.Build();

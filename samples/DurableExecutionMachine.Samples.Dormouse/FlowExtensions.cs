@@ -8,6 +8,9 @@ namespace Dormouse;
 
 public static class FlowExtensions
 {
+    /// <summary>Handles the messages the flows send that would otherwise be in an in-memory queue (see <see cref="Flow{T1}.Publish{T}"/>).</summary>
+    public const string OutgoingQueue = "flows-outgoing";
+
     /// <summary>
     /// Gives the messages handled by the flows in the assembly queues of their own, and leaves the rest of the application as it is.
     /// The queues are durable, so Wolverine stores a message together with the flow's state. A queue is in memory by default, also when
@@ -16,14 +19,15 @@ public static class FlowExtensions
     /// This holds within one node. With several, the saga storage must reject the second commit, so Wolverine can retry the message.
     /// </summary>
     /// <remarks>
-    /// It does not cover the messages the flows send to others. A flow does not send a message again once the capture it is sent from is stored,
-    /// so the application must make the queue it is sent to durable, or it is lost in a crash.
+    /// A message a flow sends to a message broker is only stored with the state if the application makes the outbox of that endpoint durable.
     /// The messages the flows handle must not match another publishing rule, e.g. PublishAllMessages: Wolverine then sends them by both rules,
     /// and the flow receives them twice.
     /// </remarks>
     public static void UseFlows(this WolverineOptions opts, Assembly assembly)
     {
         WolverineMessageNaming.InsertFirst<ContinueNaming>();
+
+        opts.LocalQueue(OutgoingQueue).UseDurableInbox();
 
         opts.MessagePartitioning.PublishToPartitionedLocalMessaging("flows", 4, queues =>
         {

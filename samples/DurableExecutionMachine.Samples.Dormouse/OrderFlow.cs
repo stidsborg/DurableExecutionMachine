@@ -31,8 +31,4 @@ public class OrderFlow : Flow<StartOrder, PaymentReceived, OrderShipped>
 
         await Publish(ctx, new OrderCompleted(orderId));
     }
-
-    // published from a capture, as a message published outside of one would be published again on every replay
-    private Task Publish<T>(Context ctx, T message)
-        => ctx.Capture(async () => await Bus.PublishAsync(message));
 }
