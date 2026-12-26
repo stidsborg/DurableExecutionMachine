@@ -57,18 +57,18 @@ public abstract class Flow<T1> : Saga where T1 : notnull
     {
         Id = sagaId;
         return State is null
-            ? Turn(bus, Factory.New(), stm => stm.Start(this, message))
+            ? Turn(bus, Factory.New(RunToEnd), stm => stm.Start(message))
             : Deliver(message, bus);
     }
 
     protected Task Deliver(object message, IMessageContext bus)
-        => Turn(bus, Factory.Deserialize(State!), stm =>
+        => Turn(bus, Factory.Deserialize(RunToEnd, State!), stm =>
         {
             // delivered before the flow is resumed, so a wait for it is satisfied while replaying instead of being woken up afterwards.
             // the envelope id makes a redelivered message a duplicate. Wolverine persists the state, so the turn does not wait
             // for the delivery to be synced, which fails once the turn disposes the machine
             stm.DeliverMessage(message, idempotencyKey: bus.Envelope?.Id.ToString());
-            stm.Resume(this);
+            stm.Resume();
         });
 
     public Task Handle(Continue<T1> message, IMessageContext bus)
@@ -78,10 +78,10 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         if (message.WakeUpAt is not null && message.WakeUpAt == WakeUpAt)
             WakeUpAt = null;
 
-        return Turn(bus, Factory.Deserialize(State!), stm => stm.Resume(this));
+        return Turn(bus, Factory.Deserialize(RunToEnd, State!), stm => stm.Resume());
     }
 
-    private async Task Turn(IMessageContext bus, StateMachine<Flow<T1>, T1, Unit> stm, Action<StateMachine<Flow<T1>, T1, Unit>> run)
+    private async Task Turn(IMessageContext bus, StateMachine<T1, Unit> stm, Action<StateMachine<T1, Unit>> run)
     {
         _bus = bus;
         var outcome = _outcome = new Outcome();
@@ -131,9 +131,7 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         WakeUpAt = at.Ticks;
     }
 
-    private static StateMachineFactory<Flow<T1>, T1, Unit> Factory { get; } = new(
-        startFlow: (flow, message, ctx) => flow.RunToEnd(message, ctx)
-    );
+    private static StateMachineFactory<T1, Unit> Factory { get; } = new();
 
     // records how the flow ended before the machine counts it as suspended, so the turn sees it as soon as the suspension completes.
     // the outcome is taken when the flow starts, which is inside the turn's Start or Resume

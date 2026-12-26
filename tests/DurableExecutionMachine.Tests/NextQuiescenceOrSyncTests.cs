@@ -11,8 +11,8 @@ public class NextQuiescenceOrSyncTests
     public async Task NextQuiescenceOrSync_CompletesWhenFlowWaitsForMessage()
     {
         var gates = new Gates();
-        var stm = NewStateMachine();
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates);
+        stm.Start("param");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var next = stm.NextQuiescenceOrSync();
@@ -27,8 +27,8 @@ public class NextQuiescenceOrSyncTests
     public async Task NextQuiescenceOrSync_IsNotCompletedByDelivery_WhileCaptureRuns()
     {
         var gates = new Gates();
-        var stm = NewStateMachine();
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates);
+        stm.Start("param");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var next = stm.NextQuiescenceOrSync();
@@ -48,7 +48,7 @@ public class NextQuiescenceOrSyncTests
     public async Task NextQuiescenceOrSync_ReportsSyncRequest_AndTheCaptureWaitsUntilTheSyncCompletes()
     {
         var stm = NewFlushingStateMachine();
-        stm.Start(new object(), "param");
+        stm.Start("param");
 
         var requested = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(new StatusAndSync(StateMachineStatus.Running, IsSyncRequested: true), requested);
@@ -65,14 +65,14 @@ public class NextQuiescenceOrSyncTests
         Assert.AreEqual(new StatusAndSync(StateMachineStatus.Quiescent, IsSyncRequested: false), result);
     }
 
-    private static StateMachine<object, string, string> NewFlushingStateMachine()
-        => new StateMachineFactory<object, string, string>(
-            startFlow: async (_, _, ctx) =>
+    private static StateMachine<string, string> NewFlushingStateMachine()
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 return await ctx.Message<string>();
             }
-        ).New();
+        );
 
     private sealed class Gates
     {
@@ -80,9 +80,9 @@ public class NextQuiescenceOrSyncTests
         public TaskCompletionSource ReleaseCapture { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static StateMachine<Gates, string, string> NewStateMachine()
-        => new StateMachineFactory<Gates, string, string>(
-            startFlow: async (gates, _, ctx) =>
+    private static StateMachine<string, string> NewStateMachine(Gates gates)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {
@@ -93,5 +93,5 @@ public class NextQuiescenceOrSyncTests
 
                 return await ctx.Message<string>();
             }
-        ).New();
+        );
 }

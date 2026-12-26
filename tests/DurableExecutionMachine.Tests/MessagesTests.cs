@@ -154,9 +154,9 @@ public class MessagesTests
     [TestMethod]
     public async Task Deliver_WhileSuspended_IsReceivedByWaitingFlow_WhichContinuesOnResume()
     {
-        var stm = NewReceivingStateMachine();
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        stm.Start(received, "param");
+        var stm = NewReceivingStateMachine(received);
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         stm.DeliverMessage("hello");
@@ -173,9 +173,9 @@ public class MessagesTests
     [TestMethod]
     public async Task Deliver_IsReceivedByWaitingFlow_WhenRunning()
     {
-        var stm = NewReceivingStateMachine();
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        stm.Start(received, "param");
+        var stm = NewReceivingStateMachine(received);
+        stm.Start("param");
         // the flow is waiting for the message once every subflow is suspended
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
         stm.ResumeAfterSuspend();
@@ -185,15 +185,15 @@ public class MessagesTests
         Assert.AreEqual("hello", await received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
-    private static StateMachine<TaskCompletionSource<string>, string, string> NewReceivingStateMachine()
-        => new StateMachineFactory<TaskCompletionSource<string>, string, string>(
-            startFlow: async (received, _, ctx) =>
+    private static StateMachine<string, string> NewReceivingStateMachine(TaskCompletionSource<string> received)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 var message = await ctx.Message<string>();
                 received.SetResult(message);
                 return message;
             }
-        ).New();
+        );
 
     [TestMethod]
     public async Task Subscribe_PrefersMessageInInbox_OverExpiredTimeout()

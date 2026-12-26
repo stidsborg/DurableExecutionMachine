@@ -341,15 +341,14 @@ public class WhenAnyTests
     [TestMethod]
     public async Task Suspend_Completes_WhileWhenAnyChildrenAreParkedInDelay()
     {
-        var factory = new StateMachineFactory<object, int, int>(
-            (_, _, ctx) => ctx.WhenAny([
+        var stm = new StateMachineFactory<int, int>().New(
+            (_, ctx) => ctx.WhenAny([
                 async ct => { await ctx.Delay(TimeSpan.FromHours(1), ct); return 1; },
                 async ct => { await ctx.Delay(TimeSpan.FromHours(2), ct); return 2; }
             ])
         );
-        var stm = factory.New();
 
-        stm.Start(new object(), param: 0);
+        stm.Start(param: 0);
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
         stm.ResumeAfterSuspend();
 

@@ -10,8 +10,8 @@ public class SuspendTests
     public async Task Suspend_OnASyncRequest_WaitsForTheOtherBranch_SoOneSyncCoversBoth()
     {
         var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = new StateMachineFactory<object, string, int[]>(
-            startFlow: (_, _, ctx) => ctx.WhenAll<int>([
+        using var stm = new StateMachineFactory<string, int[]>().New(
+            startFlow: (_, ctx) => ctx.WhenAll<int>([
                 () => ctx.Capture(() => 1),
                 () => ctx.Capture(async () =>
                 {
@@ -19,8 +19,8 @@ public class SuspendTests
                     return 2;
                 })
             ])
-        ).New();
-        stm.Start(new object(), "param");
+        );
+        stm.Start("param");
         var requested = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(new StatusAndSync(StateMachineStatus.Running, IsSyncRequested: true), requested);
 
@@ -40,15 +40,15 @@ public class SuspendTests
     public async Task CompleteSync_DuringASuspension_HoldsTheFlowUntilItIsReleased()
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = new StateMachineFactory<object, string, string>(
-            startFlow: async (_, _, ctx) =>
+        using var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 flowContinued.SetResult();
                 return await ctx.Message<string>();
             }
-        ).New();
-        stm.Start(new object(), "param");
+        );
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         stm.StartSync();

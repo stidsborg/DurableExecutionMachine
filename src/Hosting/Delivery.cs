@@ -1,7 +1,7 @@
 namespace DurableExecutionMachine.Hosting;
 
 /// <summary>
-/// A message that has been delivered to a machine, but is not necessarily persisted yet (see <see cref="StateMachine{TFlow,TParam,TResult}.DeliverMessage"/>).
+/// A message that has been delivered to a machine, but is not necessarily persisted yet (see <see cref="StateMachine{TParam,TResult}.DeliverMessage"/>).
 /// </summary>
 /// <param name="Synced">
 /// Completes when a sync that started after the delivery completes, so the caller may then release what the message depends on (e.g. ack it).

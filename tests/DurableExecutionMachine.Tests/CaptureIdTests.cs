@@ -45,17 +45,14 @@ public class CaptureIdTests
     public async Task Capture_AssignsNextId_AfterCaptureInsideHelperMethod()
     {
         var flow = new HelperFlow();
-        var stm = HelperFactory.New();
+        var stm = new StateMachineFactory<int, string>().New(flow.Run);
 
-        stm.Start(flow, param: 1);
+        stm.Start(param: 1);
         await TestHost.RunUntilQuiescent(stm);
 
         Assert.IsTrue(stm.IsCompleted);
         CollectionAssert.AreEqual(new[] { "0", "1" }, flow.Scopes);
     }
-
-    private static readonly StateMachineFactory<HelperFlow, int, string> HelperFactory =
-        new((f, i, ctx) => f.Run(i, ctx));
 
     /// <summary>
     /// The first capture happens inside a helper async method, the second in the caller after the helper returns.
@@ -75,15 +72,12 @@ public class CaptureIdTests
             => await ctx.Capture(() => { Scopes.Add(ctx.Scope.ToString()); return ""; });
     }
 
-    private static readonly StateMachineFactory<RecordingFlow, int, string> Factory =
-        new((f, i, ctx) => f.Run(i, ctx));
-
     private static async Task<List<string>> RunFlow(Func<Task> yield)
     {
         var flow = new RecordingFlow(yield);
-        var stm = Factory.New();
+        var stm = new StateMachineFactory<int, string>().New(flow.Run);
 
-        stm.Start(flow, param: 1);
+        stm.Start(param: 1);
         await TestHost.RunUntilQuiescent(stm);
 
         Assert.IsTrue(stm.IsCompleted);

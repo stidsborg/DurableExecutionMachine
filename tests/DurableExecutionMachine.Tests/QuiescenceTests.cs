@@ -9,8 +9,8 @@ public class QuiescenceTests
     public async Task Quiescence_WaitsForRunningCapture_AndCompletesWhenFlowWaitsForMessage()
     {
         var gates = new Gates();
-        var stm = NewStateMachine(waitForMessageFirst: false);
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates, waitForMessageFirst: false);
+        stm.Start("param");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var quiescence = stm.Quiescence();
@@ -25,8 +25,8 @@ public class QuiescenceTests
     public async Task Quiescence_CanBeAwaitedAgain_AfterTheFlowRunsAgain()
     {
         var gates = new Gates();
-        var stm = NewStateMachine(waitForMessageFirst: true);
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates, waitForMessageFirst: true);
+        stm.Start("param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
 
         stm.DeliverMessage("hello");
@@ -46,9 +46,9 @@ public class QuiescenceTests
         public TaskCompletionSource ReleaseCapture { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static StateMachine<Gates, string, string> NewStateMachine(bool waitForMessageFirst)
-        => new StateMachineFactory<Gates, string, string>(
-            startFlow: async (gates, _, ctx) =>
+    private static StateMachine<string, string> NewStateMachine(Gates gates, bool waitForMessageFirst)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 if (waitForMessageFirst)
                     await ctx.Message<string>();
@@ -62,5 +62,5 @@ public class QuiescenceTests
 
                 return await ctx.Message<string>();
             }
-        ).New();
+        );
 }

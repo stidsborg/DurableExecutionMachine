@@ -8,7 +8,7 @@ namespace DurableExecutionMachine.Tests;
 internal static class TestHost
 {
     // the host loop: syncs on each request and returns once no subflow is running
-    public static async Task<StateMachineStatus> RunUntilQuiescent<TFlow, TParam, TResult>(StateMachine<TFlow, TParam, TResult> stm)
+    public static async Task<StateMachineStatus> RunUntilQuiescent<TParam, TResult>(StateMachine<TParam, TResult> stm)
         where TParam : notnull
     {
         while (true)
