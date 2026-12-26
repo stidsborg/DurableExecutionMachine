@@ -187,7 +187,7 @@ public class MessagesTests
 
     private static StateMachine<string, string> NewReceivingStateMachine(TaskCompletionSource<string> received)
         => new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 var message = await ctx.Message<string>();
                 received.SetResult(message);

@@ -50,7 +50,7 @@ public class StateMachineStatusTests
     public async Task Status_IsCompleted_WhenFlowThrows()
     {
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: (_, _) => Task.FromException<string>(new InvalidOperationException("boom"))
+            flow: (_, _) => Task.FromException<string>(new InvalidOperationException("boom"))
         );
         stm.Start("param");
         await WaitUntilCompleted(stm);
@@ -62,7 +62,7 @@ public class StateMachineStatusTests
     public void Completion_ThrowsFatalWorkflowException_WhenFlowThrowsBeforeReturningATask()
     {
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: (_, _) => throw new InvalidOperationException("boom")
+            flow: (_, _) => throw new InvalidOperationException("boom")
         );
         stm.Start("param");
 
@@ -75,7 +75,7 @@ public class StateMachineStatusTests
     public async Task Completion_ThrowsFatalWorkflowException_WhenFlowThrowsAfterAWait()
     {
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await ctx.Message<string>();
                 throw new InvalidOperationException("boom");
@@ -94,7 +94,7 @@ public class StateMachineStatusTests
     {
         string Fail() => throw new InvalidOperationException("boom");
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: (_, ctx) => ctx.Capture(Fail, flush: false)
+            flow: (_, ctx) => ctx.Capture(Fail, flush: false)
         );
         stm.Start("param");
         await WaitUntilCompleted(stm);
@@ -117,7 +117,7 @@ public class StateMachineStatusTests
 
     private static StateMachine<string, string> NewStateMachine(Gates gates)
         => new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {

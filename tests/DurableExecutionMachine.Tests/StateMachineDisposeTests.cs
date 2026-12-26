@@ -38,7 +38,7 @@ public class StateMachineDisposeTests
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 try
                 {
@@ -96,6 +96,6 @@ public class StateMachineDisposeTests
 
     private static StateMachine<string, string> NewStateMachine()
         => new StateMachineFactory<string, string>().New(
-            startFlow: (_, ctx) => ctx.Message<string>(m => m == "never")
+            flow: (_, ctx) => ctx.Message<string>(m => m == "never")
         );
 }
