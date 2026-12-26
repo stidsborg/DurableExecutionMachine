@@ -16,6 +16,7 @@ public class CustomSerializerTests
         async Task<string> Run(int param, Context ctx)
         {
             var captured = await ctx.Capture(() => { captures++; return "captured"; });
+            await ctx.Capture(async () => { captures++; await Task.Yield(); }); // no result, so nothing for the serializer to handle
             var message = await ctx.Message<string>();
             return $"{param} {captured} {message}";
         }
@@ -37,7 +38,7 @@ public class CustomSerializerTests
         await TestHost.RunUntilQuiescent(resumed);
 
         Assert.AreEqual("7 captured message", resumed.Completion());
-        Assert.AreEqual(1, captures);
+        Assert.AreEqual(2, captures);
     }
 
     // not JSON: writes a value as <value>
