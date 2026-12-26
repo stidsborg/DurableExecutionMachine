@@ -15,8 +15,7 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     // the timeouts, so no sync, message, release or timeout reaches a waiting subflow. a delivery waiting for a sync fails (see FailWhenDisposed)
     private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool IsDisposed => _disposed.Task.IsCompleted;
-    
-    private TFlow _flow;
+
     private Task<TResult> _flowTask;
     private readonly ExecutionScopeId _paramId = ExecutionScopeId.Root.CreateChild(-2);
 
