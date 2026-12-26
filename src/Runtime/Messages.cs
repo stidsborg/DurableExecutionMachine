@@ -32,7 +32,7 @@ internal class Messages
         _idempotencyScope = _rootExecutionScope.CreateChild(1);
         _nextMessageIdScope = _rootExecutionScope.CreateChild(2);
         
-        _nextMessageId = _states.TryGet(_nextMessageIdScope, out int nextMessageId) ? nextMessageId : 0;
+        _nextMessageId = _states.TryGetInternalState(_nextMessageIdScope, out int nextMessageId) ? nextMessageId : 0;
     }
 
     public void Initialize()
@@ -48,10 +48,10 @@ internal class Messages
             
             foreach (var idempotencyValueId in _states.GetDescendants(_idempotencyScope).Where(id => id.ChildId == 0))
             {
-                var idempotencyKey = (string) _states.Deserialize(idempotencyValueId, out _)!;
+                _states.TryGetInternalState(idempotencyValueId, out string? idempotencyKey);
                 var createdAtId = idempotencyValueId.Parent.CreateChild(1);
-                var createdAt = (long) _states.Deserialize(createdAtId, out _)!;
-                _idempotencyKeys[idempotencyKey] = createdAt;
+                _states.TryGetInternalState(createdAtId, out long createdAt);
+                _idempotencyKeys[idempotencyKey!] = createdAt;
             }
         }
     }
@@ -70,12 +70,12 @@ internal class Messages
 
         var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
    
-        var timeoutExists = _states.TryGet(timeoutId, out long existingTimeout);
+        var timeoutExists = _states.TryGetInternalState(timeoutId, out long existingTimeout);
         DateTime? timeoutAt = timeoutExists
             ? new DateTime(existingTimeout, DateTimeKind.Utc)
             : timeout?.ToUniversalTime();
         if (!timeoutExists && timeoutAt is not null)
-            _states.SetState(timeoutId, timeoutAt.Value.Ticks, typeof(long), removeDescendants: false);
+            _states.SetInternalState(timeoutId, timeoutAt.Value.Ticks);
         
         var subflow = _subflowExecutions.Current;
         // taken before the wakers are set up, so a waker that comes before the subflow is waiting still counts (see SubflowExecution.WaitEpoch)
@@ -195,7 +195,7 @@ internal class Messages
                     return;
 
                 var number = _nextMessageId++;
-                _states.SetState(_nextMessageIdScope, _nextMessageId, typeof(int), removeDescendants: false);
+                _states.SetInternalState(_nextMessageIdScope, _nextMessageId);
 
                 if (idempotencyKey is not null)
                 {
@@ -216,8 +216,8 @@ internal class Messages
     {
         // each key is stored under <idempotency scope>.<message number> with the key at .0 and its creation ticks at .1
         var idempotencyKeyId = _idempotencyScope.CreateChild(number);
-        _states.SetState(idempotencyKeyId.CreateChild(0), instance: idempotencyKey, typeof(string), removeDescendants: false);
-        _states.SetState(idempotencyKeyId.CreateChild(1), instance: createdAt, typeof(long), removeDescendants: false);
+        _states.SetInternalState(idempotencyKeyId.CreateChild(0), idempotencyKey);
+        _states.SetInternalState(idempotencyKeyId.CreateChild(1), createdAt);
     }
     
     private record Subscription(

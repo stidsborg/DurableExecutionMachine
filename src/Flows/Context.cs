@@ -163,7 +163,7 @@ public class Context
         return Capture(async () =>
         {
             var winnerIndexId = Scope.GetNextId();
-            var hasWinner = _states.TryGet(winnerIndexId, out int winnerIndex);
+            var hasWinner = _states.TryGetInternalState(winnerIndexId, out int winnerIndex);
 
             // linked, so cancelling an outer WhenAny reaches this one's children, but not the other way round
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -189,7 +189,7 @@ public class Context
                             {
                                 winnerIndex = index;
                                 // stored before the losers are cancelled, so a restart during the join cancels them again
-                                _states.SetState(winnerIndexId, index, typeof(int), removeDescendants: false);
+                                _states.SetInternalState(winnerIndexId, index);
                                 // not CancelAsync, which returns before the token's callbacks have run: they mark the losers ready, which must happen while the winner still counts.
                                 // callbacks the flow registered on the token may throw, after all of them have run. thrown away like the losers' other exceptions
                                 Safe.Try(() => cancellation.Cancel());

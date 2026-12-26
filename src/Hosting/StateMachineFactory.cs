@@ -6,7 +6,7 @@ using DurableExecutionMachine.Storage;
 namespace DurableExecutionMachine.Hosting;
 
 /// <param name="serializer">
-/// Serializes the values in the machine's state, by default as JSON. A state must be deserialized with the serializer it was serialized with.
+/// Serializes the flow's values in the machine's state, by default as JSON. A state must be deserialized with the serializer it was serialized with.
 /// </param>
 public class StateMachineFactory<TParam, TResult>(ISerializer? serializer = null) where TParam : notnull
 {

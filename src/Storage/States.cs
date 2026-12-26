@@ -27,10 +27,18 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     {
         lock (_lock)
         {
-            _states[id] = new Lazy<byte[]>(() => Serialize(instance, instanceType));
+            _states[id] = new Lazy<byte[]>(() => Serialize(instance, instanceType, serializer));
             if (removeDescendants)
                 RemoveDescendants(id);
         }
+    }
+
+    // for the machine's own values, e.g. a timeout. they are not passed to the host's serializer, so it only has to handle the flow's values.
+    // read them back with TryGetInternalState
+    public void SetInternalState<T>(ExecutionScopeId id, T value) where T : notnull
+    {
+        lock (_lock)
+            _states[id] = new Lazy<byte[]>(() => Serialize(value, typeof(T), DefaultSerializer.Instance));
     }
     
     public void SetNull(ExecutionScopeId id, bool removeDescendants)
@@ -87,7 +95,7 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
             return _states.Keys.Where(id.IsChild).ToList();
     }
 
-    private byte[] Serialize(object instance, Type instanceType)
+    private static byte[] Serialize(object instance, Type instanceType, ISerializer serializer)
     {
         var value = serializer.Serialize(instance, instanceType);
         var type = instanceType.SimpleQualifiedName().ToUtf8Bytes();
@@ -106,7 +114,7 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         );
     }
 
-    private object? DeserializeState(byte[] bytes)
+    private static object? DeserializeState(byte[] bytes, ISerializer serializer)
     {
         if (bytes.Length == 0)
             return null;
@@ -150,18 +158,27 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         }
     }
 
-    public object? Deserialize(ExecutionScopeId id, out bool exists)
+    public object? Deserialize(ExecutionScopeId id, out bool exists) => Deserialize(id, serializer, out exists);
+
+    private object? Deserialize(ExecutionScopeId id, ISerializer serializer, out bool exists)
     {
         Lazy<byte[]>? bytes;
         lock (_lock)
             exists = _states.TryGetValue(id, out bytes);
 
-        return exists ? DeserializeState(bytes!.Value) : null;
+        return exists ? DeserializeState(bytes!.Value, serializer) : null;
     }
 
     public bool TryGet<T>(ExecutionScopeId id, [MaybeNullWhen(false)] out T value)
     {
         var state = Deserialize(id, out var exists);
+        value = exists ? (T)state! : default;
+        return exists;
+    }
+
+    public bool TryGetInternalState<T>(ExecutionScopeId id, [MaybeNullWhen(false)] out T value)
+    {
+        var state = Deserialize(id, DefaultSerializer.Instance, out var exists);
         value = exists ? (T)state! : default;
         return exists;
     }
@@ -189,7 +206,7 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         using var timeoutsManager = new TimeoutsManager();
         var hostBridge = new HostBridge();
         var states = Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge, DefaultSerializer.Instance);
-        return states._states.ToDictionary(kv => kv.Key, kv => states.DeserializeState(kv.Value.Value));
+        return states._states.ToDictionary(kv => kv.Key, kv => DeserializeState(kv.Value.Value, DefaultSerializer.Instance));
     }
 
     public SerializedStateMachine Serialize()
