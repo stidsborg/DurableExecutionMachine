@@ -8,8 +8,8 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsNull_WhenOnlyAMessageCanWakeTheMachine()
     {
-        var stm = TestHost.NewStateMachine<string, string>(
-            (_, ctx) => ctx.Message<string>()
+        var stm = new StateMachineFactory<string, string>().New(
+            startFlow: (_, ctx) => ctx.Message<string>()
         );
         stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
@@ -21,8 +21,8 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsTheTimeout_WhenTheMachineWaitsForADelay()
     {
-        var stm = TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+        var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Delay(TimeSpan.FromHours(1));
                 return "done";
@@ -42,8 +42,8 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsNow_WhenASuspendedSubflowIsReady()
     {
-        var stm = TestHost.NewStateMachine<string, string>(
-            (_, ctx) => ctx.Message<string>()
+        var stm = new StateMachineFactory<string, string>().New(
+            startFlow: (_, ctx) => ctx.Message<string>()
         );
         stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
@@ -62,8 +62,8 @@ public class ResumeAtTests
     public async Task ResumeAt_IsNow_UntilTheFlowIsWaiting()
     {
         var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+        using var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {

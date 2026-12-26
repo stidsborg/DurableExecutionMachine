@@ -37,8 +37,8 @@ public class StateMachineDisposeTests
     public async Task Dispose_LeavesACaptureWaitingForItsFlush()
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var stm = TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+        var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 try
                 {
@@ -89,13 +89,13 @@ public class StateMachineDisposeTests
         stm.Dispose();
 
         Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Start("param"));
-        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Resume());
+        Assert.ThrowsExactly<ObjectDisposedException>(stm.Resume);
         Assert.ThrowsExactly<ObjectDisposedException>(stm.ResumeAfterSuspend);
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(stm.Suspend);
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> NewStateMachine()
-        => TestHost.NewStateMachine<string, string>(
-            (_, ctx) => ctx.Message<string>(m => m == "never")
+    private static StateMachine<string, string> NewStateMachine()
+        => new StateMachineFactory<string, string>().New(
+            startFlow: (_, ctx) => ctx.Message<string>(m => m == "never")
         );
 }

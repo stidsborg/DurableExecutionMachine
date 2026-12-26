@@ -45,7 +45,7 @@ public class CaptureIdTests
     public async Task Capture_AssignsNextId_AfterCaptureInsideHelperMethod()
     {
         var flow = new HelperFlow();
-        var stm = HelperFactory.New(flow);
+        var stm = new StateMachineFactory<int, string>().New(flow.Run);
 
         stm.Start(param: 1);
         await TestHost.RunUntilQuiescent(stm);
@@ -54,12 +54,10 @@ public class CaptureIdTests
         CollectionAssert.AreEqual(new[] { "0", "1" }, flow.Scopes);
     }
 
-    private static readonly StateMachineFactory<HelperFlow, int, string> HelperFactory = new();
-
     /// <summary>
     /// The first capture happens inside a helper async method, the second in the caller after the helper returns.
     /// </summary>
-    private class HelperFlow : IFlow<int, string>
+    private class HelperFlow
     {
         public List<string> Scopes { get; } = [];
 
@@ -74,12 +72,10 @@ public class CaptureIdTests
             => await ctx.Capture(() => { Scopes.Add(ctx.Scope.ToString()); return ""; });
     }
 
-    private static readonly StateMachineFactory<RecordingFlow, int, string> Factory = new();
-
     private static async Task<List<string>> RunFlow(Func<Task> yield)
     {
         var flow = new RecordingFlow(yield);
-        var stm = Factory.New(flow);
+        var stm = new StateMachineFactory<int, string>().New(flow.Run);
 
         stm.Start(param: 1);
         await TestHost.RunUntilQuiescent(stm);
@@ -94,7 +90,7 @@ public class CaptureIdTests
     /// <paramref name="yield"/> runs before and after each capture, so the same shape can be run
     /// both synchronously and with every await resuming as a real continuation.
     /// </summary>
-    private class RecordingFlow(Func<Task> yield) : IFlow<int, string>
+    private class RecordingFlow(Func<Task> yield)
     {
         public List<string> Scopes { get; } = [];
 

@@ -10,8 +10,8 @@ public class SuspendTests
     public async Task Suspend_OnASyncRequest_WaitsForTheOtherBranch_SoOneSyncCoversBoth()
     {
         var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = TestHost.NewStateMachine<string, int[]>(
-            (_, ctx) => ctx.WhenAll<int>([
+        using var stm = new StateMachineFactory<string, int[]>().New(
+            startFlow: (_, ctx) => ctx.WhenAll<int>([
                 () => ctx.Capture(() => 1),
                 () => ctx.Capture(async () =>
                 {
@@ -40,8 +40,8 @@ public class SuspendTests
     public async Task CompleteSync_DuringASuspension_HoldsTheFlowUntilItIsReleased()
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+        using var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 flowContinued.SetResult();

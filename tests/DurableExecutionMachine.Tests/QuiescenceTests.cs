@@ -46,9 +46,9 @@ public class QuiescenceTests
         public TaskCompletionSource ReleaseCapture { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> NewStateMachine(Gates gates, bool waitForMessageFirst)
-        => TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+    private static StateMachine<string, string> NewStateMachine(Gates gates, bool waitForMessageFirst)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 if (waitForMessageFirst)
                     await ctx.Message<string>();

@@ -16,12 +16,12 @@ public static class Setup
     public static async Task Run()
     {
         var store = new FileStore(FilePath);
-        var factory = new StateMachineFactory<Flow, int, string>();
+        var factory = new StateMachineFactory<int, string>();
 
         if (store.Bytes is { } bytes)
         {
             Console.WriteLine($"Restoring the execution from {FilePath}");
-            var stm = factory.Deserialize(new Flow(), bytes);
+            var stm = factory.Deserialize(new Flow().Run, bytes);
             stm.Resume();
 
             Console.WriteLine("Delivering 'hi'");
@@ -37,7 +37,7 @@ public static class Setup
         else
         {
             Console.WriteLine("Starting a new execution");
-            var stm = factory.New(new Flow());
+            var stm = factory.New(new Flow().Run);
             stm.Start(param: 3);
 
             Console.WriteLine("Delivering 'hello'");
@@ -56,7 +56,7 @@ public static class Setup
     }
 
     // the host's side of the machine: syncs whenever the flow asks for it, and returns once no subflow is running
-    private static async Task SyncUntilQuiescent(StateMachine<Flow, int, string> stm, FileStore store)
+    private static async Task SyncUntilQuiescent(StateMachine<int, string> stm, FileStore store)
     {
         while (true)
         {
@@ -68,7 +68,7 @@ public static class Setup
         }
     }
 
-    private static async Task Sync(StateMachine<Flow, int, string> stm, FileStore store)
+    private static async Task Sync(StateMachine<int, string> stm, FileStore store)
     {
         var (states, resumeAt) = stm.StartSync();
         await store.Save(states, resumeAt);

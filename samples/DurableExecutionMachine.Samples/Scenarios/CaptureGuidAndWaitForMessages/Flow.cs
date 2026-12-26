@@ -5,7 +5,7 @@ namespace DurableExecutionMachine.Samples.Scenarios.CaptureGuidAndWaitForMessage
 /// <summary>
 /// Captures a guid and then waits for a number of greetings.
 /// </summary>
-public class Flow : IFlow<int, string>
+public class Flow
 {
     public async Task<string> Run(int greetingsToWaitFor, Context ctx)
     {

@@ -185,9 +185,9 @@ public class MessagesTests
         Assert.AreEqual("hello", await received.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> NewReceivingStateMachine(TaskCompletionSource<string> received)
-        => TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+    private static StateMachine<string, string> NewReceivingStateMachine(TaskCompletionSource<string> received)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 var message = await ctx.Message<string>();
                 received.SetResult(message);

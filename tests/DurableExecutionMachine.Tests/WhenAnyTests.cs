@@ -341,7 +341,7 @@ public class WhenAnyTests
     [TestMethod]
     public async Task Suspend_Completes_WhileWhenAnyChildrenAreParkedInDelay()
     {
-        var stm = TestHost.NewStateMachine<int, int>(
+        var stm = new StateMachineFactory<int, int>().New(
             (_, ctx) => ctx.WhenAny([
                 async ct => { await ctx.Delay(TimeSpan.FromHours(1), ct); return 1; },
                 async ct => { await ctx.Delay(TimeSpan.FromHours(2), ct); return 2; }

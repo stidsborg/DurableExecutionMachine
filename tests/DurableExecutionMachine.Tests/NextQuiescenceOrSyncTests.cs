@@ -65,9 +65,9 @@ public class NextQuiescenceOrSyncTests
         Assert.AreEqual(new StatusAndSync(StateMachineStatus.Quiescent, IsSyncRequested: false), result);
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> NewFlushingStateMachine()
-        => TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+    private static StateMachine<string, string> NewFlushingStateMachine()
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 return await ctx.Message<string>();
@@ -80,9 +80,9 @@ public class NextQuiescenceOrSyncTests
         public TaskCompletionSource ReleaseCapture { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> NewStateMachine(Gates gates)
-        => TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+    private static StateMachine<string, string> NewStateMachine(Gates gates)
+        => new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {

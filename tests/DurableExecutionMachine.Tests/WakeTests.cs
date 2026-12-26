@@ -93,10 +93,10 @@ public class WakeTests
         stm.Dispose();
     }
 
-    private static StateMachine<LambdaFlow<string, string>, string, string> StartWithoutContinuations(Func<Context, Task> wait, ManualSynchronizationContext? context = null)
+    private static StateMachine<string, string> StartWithoutContinuations(Func<Context, Task> wait, ManualSynchronizationContext? context = null)
     {
-        var stm = TestHost.NewStateMachine<string, string>(
-            async (_, ctx) =>
+        var stm = new StateMachineFactory<string, string>().New(
+            startFlow: async (_, ctx) =>
             {
                 await wait(ctx);
                 return "done";
@@ -119,7 +119,7 @@ public class WakeTests
     }
 
     // a ready subflow that no suspension holds is about to run, so it counts as running
-    private static async Task AssertBecomesRunning(StateMachine<LambdaFlow<string, string>, string, string> stm)
+    private static async Task AssertBecomesRunning(StateMachine<string, string> stm)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (stm.Status != StateMachineStatus.Running && DateTime.UtcNow < deadline)
