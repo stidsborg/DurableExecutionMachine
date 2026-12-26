@@ -16,7 +16,7 @@ public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
     private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool IsDisposed => _disposed.Task.IsCompleted;
 
-    private Task<TResult> _flowTask;
+    private Task<TResult>? _flowTask;
     private readonly ExecutionScopeId _paramId = ExecutionScopeId.Root.CreateChild(-2);
 
     internal Context Context { get; }
@@ -43,14 +43,18 @@ public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
     }
     
     //can this work with multiple threads?
-    public bool IsCompleted => _flowTask.IsCompleted;
+    public bool IsCompleted => _flowTask?.IsCompleted ?? false;
 
     /// <summary>
     /// The flow's result. If the flow threw, it throws a <see cref="FatalWorkflowException"/> for the flow's exception, also for a cancellation.
     /// If that is one already, e.g. from a failed <c>Capture</c>, it is thrown as it is.
+    /// Throws an <see cref="InvalidOperationException"/> if the flow has not been started.
     /// </summary>
     public TResult Completion()
     {
+        if (_flowTask == null)
+            throw new InvalidOperationException("The flow has not been started - call Start or Resume first");
+
         try
         {
             return _flowTask.GetAwaiter().GetResult();

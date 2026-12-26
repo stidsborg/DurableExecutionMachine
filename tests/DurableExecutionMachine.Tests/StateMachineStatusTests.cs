@@ -102,6 +102,15 @@ public class StateMachineStatusTests
         Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
     }
 
+    [TestMethod]
+    public void Completion_ThrowsInvalidOperationException_BeforeTheFlowIsStarted()
+    {
+        var stm = NewStateMachine(new Gates());
+
+        Assert.IsFalse(stm.IsCompleted);
+        Assert.ThrowsExactly<InvalidOperationException>(() => stm.Completion());
+    }
+
     private static async Task WaitUntilCompleted(StateMachine<string, string> stm)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
