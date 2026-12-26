@@ -10,8 +10,8 @@ public class StateMachineStatusTests
     public async Task Status_IsRunning_WhileCaptureRuns()
     {
         var gates = new Gates();
-        var stm = NewStateMachine();
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates);
+        stm.Start("param");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.AreEqual(StateMachineStatus.Running, stm.Status);
@@ -21,8 +21,8 @@ public class StateMachineStatusTests
     public async Task Status_IsQuiescent_WhileFlowWaitsForMessage()
     {
         var gates = new Gates();
-        var stm = NewStateMachine();
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates);
+        stm.Start("param");
         await gates.InCapture.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         gates.ReleaseCapture.SetResult();
@@ -36,8 +36,8 @@ public class StateMachineStatusTests
     {
         var gates = new Gates();
         gates.ReleaseCapture.SetResult();
-        var stm = NewStateMachine();
-        stm.Start(gates, "param");
+        var stm = NewStateMachine(gates);
+        stm.Start("param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
 
         stm.DeliverMessage("hello");
@@ -49,10 +49,10 @@ public class StateMachineStatusTests
     [TestMethod]
     public async Task Status_IsCompleted_WhenFlowThrows()
     {
-        var stm = new StateMachineFactory<Gates, string, string>(
-            startFlow: (_, _, _) => Task.FromException<string>(new InvalidOperationException("boom"))
-        ).New();
-        stm.Start(new Gates(), "param");
+        var stm = TestHost.NewStateMachine<string, string>(
+            (_, _) => Task.FromException<string>(new InvalidOperationException("boom"))
+        );
+        stm.Start("param");
         await WaitUntilCompleted(stm);
 
         Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
@@ -61,10 +61,10 @@ public class StateMachineStatusTests
     [TestMethod]
     public void Completion_ThrowsFatalWorkflowException_WhenFlowThrowsBeforeReturningATask()
     {
-        var stm = new StateMachineFactory<Gates, string, string>(
-            startFlow: (_, _, _) => throw new InvalidOperationException("boom")
-        ).New();
-        stm.Start(new Gates(), "param");
+        var stm = TestHost.NewStateMachine<string, string>(
+            (_, _) => throw new InvalidOperationException("boom")
+        );
+        stm.Start("param");
 
         Assert.AreEqual(StateMachineStatus.Completed, stm.Status);
         var exception = Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
@@ -74,14 +74,14 @@ public class StateMachineStatusTests
     [TestMethod]
     public async Task Completion_ThrowsFatalWorkflowException_WhenFlowThrowsAfterAWait()
     {
-        var stm = new StateMachineFactory<Gates, string, string>(
-            startFlow: async (_, _, ctx) =>
+        var stm = TestHost.NewStateMachine<string, string>(
+            async (_, ctx) =>
             {
                 await ctx.Message<string>();
                 throw new InvalidOperationException("boom");
             }
-        ).New();
-        stm.Start(new Gates(), "param");
+        );
+        stm.Start("param");
         stm.DeliverMessage("hello");
         await WaitUntilCompleted(stm);
 
@@ -93,16 +93,16 @@ public class StateMachineStatusTests
     public async Task Completion_ThrowsTheCapturesException_WithoutWrappingItAgain()
     {
         string Fail() => throw new InvalidOperationException("boom");
-        var stm = new StateMachineFactory<Gates, string, string>(
-            startFlow: (_, _, ctx) => ctx.Capture(Fail, flush: false)
-        ).New();
-        stm.Start(new Gates(), "param");
+        var stm = TestHost.NewStateMachine<string, string>(
+            (_, ctx) => ctx.Capture(Fail, flush: false)
+        );
+        stm.Start("param");
         await WaitUntilCompleted(stm);
 
         Assert.ThrowsExactly<FatalWorkflowException<InvalidOperationException>>(() => stm.Completion());
     }
 
-    private static async Task WaitUntilCompleted(StateMachine<Gates, string, string> stm)
+    private static async Task WaitUntilCompleted(StateMachine<LambdaFlow<string, string>, string, string> stm)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (!stm.IsCompleted && DateTime.UtcNow < deadline)
@@ -115,9 +115,9 @@ public class StateMachineStatusTests
         public TaskCompletionSource ReleaseCapture { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private static StateMachine<Gates, string, string> NewStateMachine()
-        => new StateMachineFactory<Gates, string, string>(
-            startFlow: async (gates, _, ctx) =>
+    private static StateMachine<LambdaFlow<string, string>, string, string> NewStateMachine(Gates gates)
+        => TestHost.NewStateMachine<string, string>(
+            async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {
@@ -128,5 +128,5 @@ public class StateMachineStatusTests
 
                 return await ctx.Message<string>();
             }
-        ).New();
+        );
 }

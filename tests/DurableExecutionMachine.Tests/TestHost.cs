@@ -1,3 +1,4 @@
+using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
@@ -9,7 +10,7 @@ internal static class TestHost
 {
     // the host loop: syncs on each request and returns once no subflow is running
     public static async Task<StateMachineStatus> RunUntilQuiescent<TFlow, TParam, TResult>(StateMachine<TFlow, TParam, TResult> stm)
-        where TParam : notnull
+        where TFlow : IFlow<TParam, TResult> where TParam : notnull
     {
         while (true)
         {
@@ -23,6 +24,10 @@ internal static class TestHost
                 return status;
         }
     }
+
+    public static StateMachine<LambdaFlow<TParam, TResult>, TParam, TResult> NewStateMachine<TParam, TResult>(Func<TParam, Context, Task<TResult>> run)
+        where TParam : notnull
+        => new StateMachineFactory<LambdaFlow<TParam, TResult>, TParam, TResult>().New(new LambdaFlow<TParam, TResult>(run));
 
     // a bare States wired as StateMachineFactory wires one: its SubflowExecutions share its TimeoutsManager and HostBridge
     public static States NewStates(TimeoutsManager? timeoutsManager = null)

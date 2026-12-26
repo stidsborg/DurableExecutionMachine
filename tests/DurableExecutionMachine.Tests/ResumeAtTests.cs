@@ -8,10 +8,10 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsNull_WhenOnlyAMessageCanWakeTheMachine()
     {
-        var stm = new StateMachineFactory<object, string, string>(
-            startFlow: (_, _, ctx) => ctx.Message<string>()
-        ).New();
-        stm.Start(new object(), "param");
+        var stm = TestHost.NewStateMachine<string, string>(
+            (_, ctx) => ctx.Message<string>()
+        );
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.IsNull(stm.Serialize().ResumeAt);
@@ -21,15 +21,15 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsTheTimeout_WhenTheMachineWaitsForADelay()
     {
-        var stm = new StateMachineFactory<object, string, string>(
-            startFlow: async (_, _, ctx) =>
+        var stm = TestHost.NewStateMachine<string, string>(
+            async (_, ctx) =>
             {
                 await ctx.Delay(TimeSpan.FromHours(1));
                 return "done";
             }
-        ).New();
+        );
         var before = DateTime.UtcNow;
-        stm.Start(new object(), "param");
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         var resumeAt = stm.Serialize().ResumeAt;
@@ -42,10 +42,10 @@ public class ResumeAtTests
     [TestMethod]
     public async Task ResumeAt_IsNow_WhenASuspendedSubflowIsReady()
     {
-        var stm = new StateMachineFactory<object, string, string>(
-            startFlow: (_, _, ctx) => ctx.Message<string>()
-        ).New();
-        stm.Start(new object(), "param");
+        var stm = TestHost.NewStateMachine<string, string>(
+            (_, ctx) => ctx.Message<string>()
+        );
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
 
         // the waiting subflow receives the message, so it is ready, but held by the suspension
@@ -62,8 +62,8 @@ public class ResumeAtTests
     public async Task ResumeAt_IsNow_UntilTheFlowIsWaiting()
     {
         var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stm = new StateMachineFactory<object, string, string>(
-            startFlow: async (_, _, ctx) =>
+        using var stm = TestHost.NewStateMachine<string, string>(
+            async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {
@@ -72,8 +72,8 @@ public class ResumeAtTests
                 });
                 return await ctx.Message<string>();
             }
-        ).New();
-        stm.Start(new object(), "param");
+        );
+        stm.Start("param");
         Assert.IsTrue(stm.Serialize().ResumeAt <= DateTime.UtcNow, "the flow is in its capture");
 
         releaseCapture.SetResult();

@@ -16,15 +16,13 @@ public static class Setup
     public static async Task Run()
     {
         var store = new FileStore(FilePath);
-        var factory = new StateMachineFactory<Flow, int, string>(
-            startFlow: (flow, greetingsToWaitFor, ctx) => flow.Run(greetingsToWaitFor, ctx)
-        );
+        var factory = new StateMachineFactory<Flow, int, string>();
 
         if (store.Bytes is { } bytes)
         {
             Console.WriteLine($"Restoring the execution from {FilePath}");
-            var stm = factory.Deserialize(bytes);
-            stm.Resume(new Flow());
+            var stm = factory.Deserialize(new Flow(), bytes);
+            stm.Resume();
 
             Console.WriteLine("Delivering 'hi'");
             stm.DeliverMessage("hi");
@@ -39,8 +37,8 @@ public static class Setup
         else
         {
             Console.WriteLine("Starting a new execution");
-            var stm = factory.New();
-            stm.Start(new Flow(), param: 3);
+            var stm = factory.New(new Flow());
+            stm.Start(param: 3);
 
             Console.WriteLine("Delivering 'hello'");
             var delivery = stm.DeliverMessage("hello");

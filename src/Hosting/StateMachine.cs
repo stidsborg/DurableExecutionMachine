@@ -5,9 +5,9 @@ using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Hosting;
 
-public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : notnull
+public class StateMachine<TFlow, TParam, TResult> : IDisposable where TFlow : IFlow<TParam, TResult> where TParam : notnull
 {
-    private readonly Func<TFlow, TParam, Context, Task<TResult>> _startFlow;
+    private readonly TFlow _flow;
     private readonly States _states;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
@@ -22,13 +22,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     internal Context Context { get; }
 
     internal StateMachine(
-        Func<TFlow, TParam, Context, Task<TResult>> startFlow,
+        TFlow flow,
         States states,
         SubflowExecutions subflowExecutions,
         TimeoutsManager timeoutsManager,
         UtcNow utcNow)
     {
-        _startFlow = startFlow;
+        _flow = flow;
         _states = states;
         _timeoutsManager = timeoutsManager;
         _subflowExecutions = subflowExecutions;
@@ -76,13 +76,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         }
     }
     
-    public void Start(TFlow flow, TParam param)
+    public void Start(TParam param)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         ArgumentNullException.ThrowIfNull(param);
 
         _states.SetState(_paramId, param, typeof(TParam), removeDescendants: false);
-        _ = RunFlow(flow, param);
+        _ = RunFlow(param);
     }
 
     public async Task Suspend()
@@ -163,13 +163,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
         _subflowExecutions.Release();
     }
 
-    public void Resume(TFlow flow)
+    public void Resume()
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (!_states.TryGet<TParam>(_paramId, out var param))
-            throw new InvalidOperationException("No stored parameter found - did you mean to call Start(flow, param) to begin a new execution?");
+            throw new InvalidOperationException("No stored parameter found - did you mean to call Start(param) to begin a new execution?");
 
-        _ = RunFlow(flow, param);
+        _ = RunFlow(param);
     }
     
     /// <summary>
@@ -207,13 +207,13 @@ public class StateMachine<TFlow, TParam, TResult> : IDisposable where TParam : n
     }
     
     // the flow's task completes before the root subflow is removed, which signals quiescence, so a host woken by it sees the flow as completed
-    private async Task RunFlow(TFlow flow, TParam param)
+    private async Task RunFlow(TParam param)
     {
         var subflow = _subflowExecutions.Started();
         Context.Scope.SetRoot();
         // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task.
         // Completion passes it on to the host, so the wait for the task ignores it
-        _flowTask = Safe.Try(() => _startFlow(flow, param, Context), onError: Task.FromException<TResult>);
+        _flowTask = Safe.Try(() => _flow.Run(param, Context), onError: Task.FromException<TResult>);
         await Safe.Try(() => _flowTask);
         _subflowExecutions.Completed(subflow);
     }

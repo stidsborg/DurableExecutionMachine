@@ -9,7 +9,7 @@ public class StateMachineDisposeTests
     public async Task Dispose_FailsAWaitingDelivery_AndALaterOne()
     {
         var stm = NewStateMachine();
-        stm.Start(new object(), "param");
+        stm.Start("param");
         var waiting = stm.DeliverMessage("hello").Synced;
 
         stm.Dispose();
@@ -23,7 +23,7 @@ public class StateMachineDisposeTests
     public async Task Dispose_FailsADeliveryWaitingForTheSyncInProgress()
     {
         var stm = NewStateMachine();
-        stm.Start(new object(), "param");
+        stm.Start("param");
         var waiting = stm.DeliverMessage("hello").Synced;
         stm.StartSync();
 
@@ -37,8 +37,8 @@ public class StateMachineDisposeTests
     public async Task Dispose_LeavesACaptureWaitingForItsFlush()
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var stm = new StateMachineFactory<object, string, string>(
-            startFlow: async (_, _, ctx) =>
+        var stm = TestHost.NewStateMachine<string, string>(
+            async (_, ctx) =>
             {
                 try
                 {
@@ -50,8 +50,8 @@ public class StateMachineDisposeTests
                     flowContinued.SetResult();
                 }
             }
-        ).New();
-        stm.Start(new object(), "param");
+        );
+        stm.Start("param");
         var requested = await stm.NextQuiescenceOrSync().WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsTrue(requested.IsSyncRequested);
         stm.StartSync();
@@ -70,7 +70,7 @@ public class StateMachineDisposeTests
     public async Task AfterDispose_ADeliveryAddsNothing()
     {
         var stm = NewStateMachine();
-        stm.Start(new object(), "param");
+        stm.Start("param");
         await stm.Quiescence().WaitAsync(TimeSpan.FromSeconds(5));
         stm.Dispose();
 
@@ -84,18 +84,18 @@ public class StateMachineDisposeTests
     public async Task AfterDispose_TheHostCannotRunTheMachine()
     {
         var stm = NewStateMachine();
-        stm.Start(new object(), "param");
+        stm.Start("param");
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
         stm.Dispose();
 
-        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Start(new object(), "param"));
-        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Resume(new object()));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Start("param"));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => stm.Resume());
         Assert.ThrowsExactly<ObjectDisposedException>(stm.ResumeAfterSuspend);
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(stm.Suspend);
     }
 
-    private static StateMachine<object, string, string> NewStateMachine()
-        => new StateMachineFactory<object, string, string>(
-            startFlow: (_, _, ctx) => ctx.Message<string>(m => m == "never")
-        ).New();
+    private static StateMachine<LambdaFlow<string, string>, string, string> NewStateMachine()
+        => TestHost.NewStateMachine<string, string>(
+            (_, ctx) => ctx.Message<string>(m => m == "never")
+        );
 }

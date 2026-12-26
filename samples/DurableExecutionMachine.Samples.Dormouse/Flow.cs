@@ -22,7 +22,7 @@ namespace Dormouse;
 /// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
 /// The queues must be durable, as Wolverine only stores a message together with the state if its queue is.
 /// </remarks>
-public abstract class Flow<T1> : Saga where T1 : notnull
+public abstract class Flow<T1> : Saga, IFlow<T1, Unit> where T1 : notnull
 {
     // Wolverine's saga storage requires a non-null identity, and it does not assign one when it creates the saga
     public string? Id { get; set; }
@@ -57,18 +57,18 @@ public abstract class Flow<T1> : Saga where T1 : notnull
     {
         Id = sagaId;
         return State is null
-            ? Turn(bus, Factory.New(), stm => stm.Start(this, message))
+            ? Turn(bus, Factory.New(this), stm => stm.Start(message))
             : Deliver(message, bus);
     }
 
     protected Task Deliver(object message, IMessageContext bus)
-        => Turn(bus, Factory.Deserialize(State!), stm =>
+        => Turn(bus, Factory.Deserialize(this, State!), stm =>
         {
             // delivered before the flow is resumed, so a wait for it is satisfied while replaying instead of being woken up afterwards.
             // the envelope id makes a redelivered message a duplicate. Wolverine persists the state, so the turn does not wait
             // for the delivery to be synced, which fails once the turn disposes the machine
             stm.DeliverMessage(message, idempotencyKey: bus.Envelope?.Id.ToString());
-            stm.Resume(this);
+            stm.Resume();
         });
 
     public Task Handle(Continue<T1> message, IMessageContext bus)
@@ -78,7 +78,7 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         if (message.WakeUpAt is not null && message.WakeUpAt == WakeUpAt)
             WakeUpAt = null;
 
-        return Turn(bus, Factory.Deserialize(State!), stm => stm.Resume(this));
+        return Turn(bus, Factory.Deserialize(this, State!), stm => stm.Resume());
     }
 
     private async Task Turn(IMessageContext bus, StateMachine<Flow<T1>, T1, Unit> stm, Action<StateMachine<Flow<T1>, T1, Unit>> run)
@@ -131,9 +131,9 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         WakeUpAt = at.Ticks;
     }
 
-    private static StateMachineFactory<Flow<T1>, T1, Unit> Factory { get; } = new(
-        startFlow: (flow, message, ctx) => flow.RunToEnd(message, ctx)
-    );
+    private static StateMachineFactory<Flow<T1>, T1, Unit> Factory { get; } = new();
+
+    Task<Unit> IFlow<T1, Unit>.Run(T1 message, Context ctx) => RunToEnd(message, ctx);
 
     // records how the flow ended before the machine counts it as suspended, so the turn sees it as soon as the suspension completes.
     // the outcome is taken when the flow starts, which is inside the turn's Start or Resume

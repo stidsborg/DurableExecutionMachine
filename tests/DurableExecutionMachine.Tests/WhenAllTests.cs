@@ -165,8 +165,8 @@ public class WhenAllTests
     [TestMethod]
     public async Task Suspend_Completes_WhileWhenAllChildIsParkedInDelay()
     {
-        var factory = new StateMachineFactory<object, int, int>(
-            async (_, _, ctx) =>
+        var stm = TestHost.NewStateMachine<int, int>(
+            async (_, ctx) =>
             {
                 var results = await ctx.WhenAll([async () =>
                 {
@@ -176,9 +176,8 @@ public class WhenAllTests
                 return results[0];
             }
         );
-        var stm = factory.New();
 
-        stm.Start(new object(), param: 0);
+        stm.Start(param: 0);
         await stm.Suspend().WaitAsync(TimeSpan.FromSeconds(5));
         stm.ResumeAfterSuspend();
 
