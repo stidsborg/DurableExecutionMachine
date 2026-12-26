@@ -12,11 +12,11 @@ namespace Dormouse;
 /// Each message is one turn. The machine is restored from the bytes, the message is delivered, the flow runs until every part of it
 /// waits for a message that has not arrived, and the machine is serialized back onto the saga.
 /// A turn also ends at a sync point, as the state is only persisted when the handler returns: the snapshot is put on the saga and the flow
-/// sends itself a <see cref="Continue"/>, which is committed with it. The next turn runs on from the committed state.
+/// sends itself a <see cref="Continue{T1}"/>, which is committed with it. The next turn runs on from the committed state.
 /// </summary>
 /// <remarks>
 /// The machine is gone between turns, and its timer with it. So a turn that ends while the flow waits with a timeout schedules a
-/// <see cref="Continue"/> for when the timeout expires, which is also committed with the state. It does not if one that is on its way comes
+/// <see cref="Continue{T1}"/> for when the timeout expires, which is also committed with the state. It does not if one that is on its way comes
 /// in time (see <see cref="WakeUpAt"/>).
 /// Two turns of the same flow must not overlap, as both would run on from the same state: progress would be lost and side effects repeated.
 /// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
@@ -71,23 +71,14 @@ public abstract class Flow<T1> : Saga where T1 : notnull
             stm.Resume(this);
         });
 
-    // a Continue can arrive after the flow has completed, e.g. when another message continued it in the meantime. as the start of a saga,
-    // Wolverine then hands it an empty saga, which is marked completed so it is not stored. A static NotFound would be declared on every flow,
-    // as Wolverine does not find static methods declared on a saga's base class
-    public Task StartOrHandle(Continue message, IMessageContext bus)
+    public Task Handle(Continue<T1> message, IMessageContext bus)
     {
-        if (State is null)
-        {
-            MarkCompleted();
-            return Task.CompletedTask;
-        }
-
         // recognized by its time, as it can arrive a little early: the turn then has to schedule another for the same timeout.
         // an earlier or later one is left over, or was sent at a sync point, and the one remembered is still on its way
         if (message.WakeUpAt is not null && message.WakeUpAt == WakeUpAt)
             WakeUpAt = null;
 
-        return Turn(bus, Factory.Deserialize(State), stm => stm.Resume(this));
+        return Turn(bus, Factory.Deserialize(State!), stm => stm.Resume(this));
     }
 
     private async Task Turn(IMessageContext bus, StateMachine<Flow<T1>, T1, Unit> stm, Action<StateMachine<Flow<T1>, T1, Unit>> run)
@@ -121,7 +112,8 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         // the flow then runs on in the next turn, from the committed state, as resumeAt is now while a sync is pending
         (State, var resumeAt) = stm.Serialize();
         if (resumeAt <= DateTime.UtcNow)
-            await bus.PublishAsync(new Continue(Id!));
+            // with options, as a TimeoutMessage is otherwise scheduled, and only found at the next poll of a durable queue
+            await bus.PublishAsync(new Continue<T1>(Id!), new DeliveryOptions());
         else if (resumeAt is { } at)
             await ScheduleWakeUp(at, bus);
     }
@@ -135,7 +127,7 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         if (isOnItsWay && WakeUpAt <= at.Ticks)
             return;
 
-        await bus.ScheduleAsync(new Continue(Id!, at.Ticks), at);
+        await bus.ScheduleAsync(new Continue<T1>(Id!, at.Ticks), at);
         WakeUpAt = at.Ticks;
     }
 
