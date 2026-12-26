@@ -31,6 +31,35 @@ public class CaptureReplayTests
     }
 
     [TestMethod]
+    public async Task Capture_ReplaysSequence_WhoseRuntimeTypeCannotBeDeserialized()
+    {
+        var firstStates = TestHost.NewStates().AutoSynced();
+        var firstRun = CreateContext(firstStates);
+        await firstRun.Capture<IReadOnlyList<int>>(() => [1, 2, 3]);
+        await firstRun.Capture(() => new List<int> { 1, 2, 3 }.Select(x => x * 2));
+
+        var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
+        var replay = CreateContext(replayStates);
+        var collectionExpression = await replay.Capture<IReadOnlyList<int>>(() => []);
+        var query = await replay.Capture(() => Enumerable.Empty<int>());
+
+        CollectionAssert.AreEqual(new[] { 1, 2, 3 }, collectionExpression.ToList());
+        CollectionAssert.AreEqual(new[] { 2, 4, 6 }, query.ToList());
+    }
+
+    [TestMethod]
+    public async Task Capture_ReplaysResultCapturedAsBaseType_AsItsRuntimeType()
+    {
+        var firstStates = TestHost.NewStates().AutoSynced();
+        await CreateContext(firstStates).Capture<Animal>(() => new Dog("Rex"));
+
+        var replayStates = TestHost.DeserializeStates(firstStates.GetBytes()).AutoSynced();
+        var animal = await CreateContext(replayStates).Capture<Animal>(() => new Animal());
+
+        Assert.AreEqual(new Dog("Rex"), animal);
+    }
+
+    [TestMethod]
     public async Task Capture_StoresCancellation_AndThrowsItAsOperationCanceledException_OnReplay()
     {
         var firstStates = TestHost.NewStates().AutoSynced();
@@ -134,4 +163,7 @@ public class CaptureReplayTests
         subflowExecutions.Started();
         return ctx;
     }
+
+    private record Animal;
+    private record Dog(string Name) : Animal;
 }
