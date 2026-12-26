@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/DurableExecutionMachine.csproj" />
+    <ProjectReference Include="../../samples/DurableExecutionMachine.Samples.Dormouse/DurableExecutionMachine.Samples.Dormouse.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Tracking;
+using Wolverine.Util;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -23,6 +24,8 @@ builder.Services.AddWolverine(opts =>
     // a reply handled at the same time as a Continue would be lost
     opts.PublishAllMessages().ToLocalQueue("orders").Sequential();
 });
+
+WolverineMessageNaming.InsertFirst<ContinueNaming>();
 
 using var host = builder.Build();
 await host.StartAsync();
