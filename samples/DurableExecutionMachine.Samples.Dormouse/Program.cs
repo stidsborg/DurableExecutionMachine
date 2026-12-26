@@ -19,9 +19,12 @@ builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 builder.Services.AddWolverine(opts =>
 {
     opts.ApplicationAssembly = typeof(OrderFlow).Assembly;
-    // one message at a time, as the in-memory saga storage does not detect that two turns of the same flow overlap:
-    // a reply handled at the same time as a Continue would be lost
-    opts.PublishAllMessages().ToLocalQueue("orders").Sequential();
+    // one message at a time per flow, as the in-memory saga storage does not detect that two turns of the same flow overlap:
+    // a reply handled at the same time as a Continue would be lost. different flows run at the same time.
+    // the messages are grouped by their saga identity. it holds within one node: with several, see GlobalPartitioned
+    opts.MessagePartitioning
+        .UseInferredMessageGrouping()
+        .PublishToPartitionedLocalMessaging("orders", 4, topology => topology.MessagesFromAssemblyContaining<OrderFlow>());
 });
 
 using var host = builder.Build();
