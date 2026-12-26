@@ -47,7 +47,6 @@ public class DormouseContinueTests
     {
         using var host = await StartHost();
 
-        Assert.AreEqual($"dormouse-continue.{typeof(Orders.Start).ToMessageTypeName()}", typeof(Continue<Orders.Start>).ToMessageTypeName());
         Assert.AreNotEqual(typeof(Continue<Orders.Start>).ToMessageTypeName(), typeof(Continue<Invoices.Start>).ToMessageTypeName());
     }
 

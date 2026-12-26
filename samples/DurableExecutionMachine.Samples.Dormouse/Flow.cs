@@ -111,7 +111,8 @@ public abstract class Flow<T1> : Saga where T1 : notnull
         // the flow then runs on in the next turn, from the committed state, as resumeAt is now while a sync is pending
         (State, var resumeAt) = stm.Serialize();
         if (resumeAt <= DateTime.UtcNow)
-            await bus.PublishAsync(new Continue<T1>(Id!));
+            // with options, as a TimeoutMessage is otherwise scheduled, and only found at the next poll of a durable queue
+            await bus.PublishAsync(new Continue<T1>(Id!), new DeliveryOptions());
         else if (resumeAt is { } at)
             await ScheduleWakeUp(at, bus);
     }
