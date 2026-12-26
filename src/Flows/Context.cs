@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using DurableExecutionMachine.Runtime;
 using DurableExecutionMachine.Storage;
 using DurableExecutionMachine.Utils;
@@ -42,7 +44,7 @@ public class Context
                 if (result == null)
                     _states.SetNull(id, removeDescendants: true);
                 else
-                    _states.SetState(id, result, result.GetType(), removeDescendants: true);
+                    _states.SetState(id, result, TypeToStore(result), removeDescendants: true);
 
                 return result;
             }
@@ -71,6 +73,17 @@ public class Context
         return ExecuteWork();
     }
     
+    // the runtime type, so a value captured as a base type is restored as what it was. but a sequence captured as e.g. IReadOnlyList<int> is stored
+    // as that: its runtime type might be one that cannot be deserialized, such as the compiler's own type for [1, 2, 3] or that of a LINQ query
+    private static Type TypeToStore<T>([DisallowNull] T result)
+    {
+        var isCollectionInterface = typeof(T).IsInterface
+            && typeof(T).Namespace == typeof(IEnumerable<>).Namespace
+            && typeof(T).IsAssignableTo(typeof(IEnumerable));
+
+        return isCollectionInterface ? typeof(T) : result.GetType();
+    }
+
     public Task<T> Capture<T>(Func<T> work, bool flush = true)
         => Capture(() => Task.FromResult(work()), flush);
 
