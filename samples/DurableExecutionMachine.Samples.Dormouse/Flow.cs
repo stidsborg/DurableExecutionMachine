@@ -20,6 +20,7 @@ namespace Dormouse;
 /// in time (see <see cref="WakeUpAt"/>).
 /// Two turns of the same flow must not overlap, as both would run on from the same state: progress would be lost and side effects repeated.
 /// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
+/// The queues must be durable, as Wolverine only stores a message together with the state if its queue is.
 /// </remarks>
 public abstract class Flow<T1> : Saga where T1 : notnull
 {

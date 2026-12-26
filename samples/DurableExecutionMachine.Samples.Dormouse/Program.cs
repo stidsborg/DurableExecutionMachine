@@ -15,9 +15,11 @@ builder.Logging.AddFilter("Wolverine", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 
 // no persistence is configured, so Wolverine falls back to in-memory saga storage.
-// swapping in Marten or EF Core makes the flows durable, as the saga is all there is to store
+// swapping in Marten or EF Core makes the flows durable, as the saga and the messages in the queues are all there is to store
 builder.Services.AddWolverine(opts =>
 {
+    // a queue is in memory by default, also with Marten or EF Core. a crash would then lose the messages the flows send, also to themselves
+    opts.Policies.UseDurableLocalQueues();
     opts.ApplicationAssembly = typeof(OrderFlow).Assembly;
     // one message at a time, as the in-memory saga storage does not detect that two turns of the same flow overlap:
     // a reply handled at the same time as a Continue would be lost
