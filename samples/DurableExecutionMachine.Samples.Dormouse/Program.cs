@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.Persistence.Sagas;
 using Wolverine.Tracking;
-using Wolverine.Util;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -16,16 +15,19 @@ builder.Logging.AddFilter("Wolverine", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.Hosting", LogLevel.Warning);
 
 // no persistence is configured, so Wolverine falls back to in-memory saga storage.
-// swapping in Marten or EF Core makes the flows durable, as the saga is all there is to store
+// swapping in Marten or EF Core makes the flows durable, as the saga and the messages in the durable queues are all there is to store
 builder.Services.AddWolverine(opts =>
 {
     opts.ApplicationAssembly = typeof(OrderFlow).Assembly;
-    // one message at a time, as the in-memory saga storage does not detect that two turns of the same flow overlap:
-    // a reply handled at the same time as a Continue would be lost
-    opts.PublishAllMessages().ToLocalQueue("orders").Sequential();
-});
+    opts.UseFlows(typeof(OrderFlow).Assembly);
 
-WolverineMessageNaming.InsertFirst<ContinueNaming>();
+    // the messages the flow sends to others. it does not send them again after a crash, so they must be stored too
+    opts.LocalQueueFor<RequestPayment>().UseDurableInbox();
+    opts.LocalQueueFor<ShipOrder>().UseDurableInbox();
+    opts.LocalQueueFor<RefundPayment>().UseDurableInbox();
+    opts.LocalQueueFor<CancelOrder>().UseDurableInbox();
+    opts.LocalQueueFor<OrderCompleted>().UseDurableInbox();
+});
 
 using var host = builder.Build();
 await host.StartAsync();

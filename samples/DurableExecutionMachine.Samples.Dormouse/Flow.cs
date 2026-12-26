@@ -19,7 +19,7 @@ namespace Dormouse;
 /// <see cref="Continue{T1}"/> for when the timeout expires, which is also committed with the state. It does not if one that is on its way comes
 /// in time (see <see cref="WakeUpAt"/>).
 /// Two turns of the same flow must not overlap, as both would run on from the same state: progress would be lost and side effects repeated.
-/// The application ensures it, e.g. with a sequential queue, or with saga storage that rejects the second commit so Wolverine can retry the message.
+/// <see cref="FlowExtensions.UseFlows"/> ensures it within one node, and makes the queues of the flow's messages durable, so they are stored with the state.
 /// </remarks>
 public abstract class Flow<T1> : Saga where T1 : notnull
 {

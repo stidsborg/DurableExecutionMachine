@@ -51,15 +51,13 @@ public class DormouseContinueTests
         Assert.AreNotEqual(typeof(Continue<Orders.Start>).ToMessageTypeName(), typeof(Continue<Invoices.Start>).ToMessageTypeName());
     }
 
-    private static async Task<IHost> StartHost()
+    internal static async Task<IHost> StartHost()
     {
-        WolverineMessageNaming.InsertFirst<ContinueNaming>();
-
         var builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddWolverine(opts =>
         {
             opts.ApplicationAssembly = typeof(DormouseContinueTests).Assembly;
-            opts.PublishAllMessages().ToLocalQueue("flows").Sequential();
+            opts.UseFlows(typeof(DormouseContinueTests).Assembly);
         });
 
         var host = builder.Build();
