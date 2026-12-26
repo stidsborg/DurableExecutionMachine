@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
 using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 using DurableExecutionMachine.Runtime;
@@ -8,7 +7,7 @@ using DurableExecutionMachine.Utils;
 
 namespace DurableExecutionMachine.Storage;
 
-internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge)
+internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge, ISerializer serializer)
 {
     private readonly Dictionary<ExecutionScopeId, Lazy<byte[]>> _states = new();
     private static readonly Lazy<byte[]> Null = new(Array.Empty<byte>());
@@ -88,11 +87,11 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
             return _states.Keys.Where(id.IsChild).ToList();
     }
 
-    private static byte[] Serialize(object instance, Type instanceType)
+    private byte[] Serialize(object instance, Type instanceType)
     {
-        var json = JsonSerializer.Serialize(instance, instanceType).ToUtf8Bytes();
+        var value = serializer.Serialize(instance, instanceType);
         var type = instanceType.SimpleQualifiedName().ToUtf8Bytes();
-        return ByteArrayMarshaller.Serialize(type, json);
+        return ByteArrayMarshaller.Serialize(type, value);
     }
 
     private static byte[] SerializeException(FatalWorkflowException exception)
@@ -107,7 +106,7 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         );
     }
 
-    private static object? DeserializeState(byte[] bytes)
+    private object? DeserializeState(byte[] bytes)
     {
         if (bytes.Length == 0)
             return null;
@@ -121,7 +120,7 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         var typeName = arr[0]!.Value.ToStringFromUtf8Bytes();
         var type = Type.GetType(typeName, throwOnError: true)!;
 
-        return JsonSerializer.Deserialize(arr[1]!.Value.Span, type)!;
+        return serializer.Deserialize(arr[1]!.Value.ToArray(), type);
     }
 
     private static FatalWorkflowException DeserializeException(IReadOnlyList<ReadOnlyMemory<byte>?> arr)
@@ -167,13 +166,14 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
         return exists;
     }
 
-    public static States Deserialize(byte[] bytes, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge)
+    public static States Deserialize(
+        byte[] bytes, SubflowExecutions subflowExecutions, TimeoutsManager timeoutsManager, HostBridge hostBridge, ISerializer serializer)
     {
         var segments = ByteArrayMarshaller.Deserialize(bytes);
         if (segments.Count % 2 != 0)
             throw new InvalidOperationException("Serialized states must contain an even number of segments");
 
-        var states = new States(subflowExecutions, timeoutsManager, hostBridge);
+        var states = new States(subflowExecutions, timeoutsManager, hostBridge, serializer);
         for (var i = 0; i < segments.Count; i += 2)
         {
             var id = new ExecutionScopeId(segments[i]!.Value.ToStringFromUtf8Bytes());
@@ -188,8 +188,8 @@ internal class States(SubflowExecutions subflowExecutions, TimeoutsManager timeo
     {
         using var timeoutsManager = new TimeoutsManager();
         var hostBridge = new HostBridge();
-        var states = Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge);
-        return states._states.ToDictionary(kv => kv.Key, kv => DeserializeState(kv.Value.Value));
+        var states = Deserialize(bytes, new SubflowExecutions(timeoutsManager, hostBridge), timeoutsManager, hostBridge, DefaultSerializer.Instance);
+        return states._states.ToDictionary(kv => kv.Key, kv => states.DeserializeState(kv.Value.Value));
     }
 
     public SerializedStateMachine Serialize()

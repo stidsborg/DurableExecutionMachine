@@ -13,10 +13,12 @@ and a serialized value is reused by every later flush.
 If a value is mutated after it was handed over, the persisted bytes reflect the value as it was at its
 first serialization — not as it was when it was captured or delivered.
 
-## Captured values must round-trip through System.Text.Json
+## Captured values must round-trip through the serializer
 
-Values are serialized with `System.Text.Json` using their runtime type (`result.GetType()`), and the type is
-stored by name and resolved with `Type.GetType` on deserialization.
+Values are serialized with the `ISerializer` given to `StateMachineFactory`, by default `System.Text.Json`, using their
+runtime type (`result.GetType()`). The type is stored by name and resolved with `Type.GetType` on deserialization.
+
+The state does not record which serializer wrote it, so it must be deserialized with the same one.
 
 Because serialization is lazy, a value that cannot be serialized fails on the next sync, where the host's
 `StartSync` or `Serialize` call throws (or when read back), not inside the `Capture`/`Deliver` call that handed it over.

@@ -76,10 +76,10 @@ public class Context
 
     // without this overload, work that returns a Task without a result matches Func<T> with T = Task: it is not awaited, and the task itself is stored
     public Task Capture(Func<Task> work, bool flush = true)
-        => Capture(async () =>
+        => Capture<object?>(async () =>
         {
             await work();
-            return new Unit();
+            return null; // stored as completed, without going through the serializer
         }, flush);
     
     // cancellationToken is meant for a token handed out by WhenAny, so a losing child stops waiting. its cancellation is not stored:
