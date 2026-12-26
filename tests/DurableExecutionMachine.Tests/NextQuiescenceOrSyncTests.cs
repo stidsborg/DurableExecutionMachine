@@ -67,7 +67,7 @@ public class NextQuiescenceOrSyncTests
 
     private static StateMachine<string, string> NewFlushingStateMachine()
         => new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 return await ctx.Message<string>();
@@ -82,7 +82,7 @@ public class NextQuiescenceOrSyncTests
 
     private static StateMachine<string, string> NewStateMachine(Gates gates)
         => new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await ctx.Capture(async () =>
                 {

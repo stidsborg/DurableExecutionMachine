@@ -11,7 +11,7 @@ public class SuspendTests
     {
         var releaseCapture = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stm = new StateMachineFactory<string, int[]>().New(
-            startFlow: (_, ctx) => ctx.WhenAll<int>([
+            flow: (_, ctx) => ctx.WhenAll<int>([
                 () => ctx.Capture(() => 1),
                 () => ctx.Capture(async () =>
                 {
@@ -41,7 +41,7 @@ public class SuspendTests
     {
         var flowContinued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stm = new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await ctx.Capture(() => 42);
                 flowContinued.SetResult();

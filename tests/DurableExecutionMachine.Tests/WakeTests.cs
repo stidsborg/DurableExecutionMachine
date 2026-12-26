@@ -96,7 +96,7 @@ public class WakeTests
     private static StateMachine<string, string> StartWithoutContinuations(Func<Context, Task> wait, ManualSynchronizationContext? context = null)
     {
         var stm = new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 await wait(ctx);
                 return "done";

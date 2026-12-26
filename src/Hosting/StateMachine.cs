@@ -7,7 +7,7 @@ namespace DurableExecutionMachine.Hosting;
 
 public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
 {
-    private readonly Func<TParam, Context, Task<TResult>> _startFlow;
+    private readonly Func<TParam, Context, Task<TResult>> _flow;
     private readonly States _states;
     private readonly SubflowExecutions _subflowExecutions;
     private readonly TimeoutsManager _timeoutsManager;
@@ -22,13 +22,13 @@ public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
     internal Context Context { get; }
 
     internal StateMachine(
-        Func<TParam, Context, Task<TResult>> startFlow,
+        Func<TParam, Context, Task<TResult>> flow,
         States states,
         SubflowExecutions subflowExecutions,
         TimeoutsManager timeoutsManager,
         UtcNow utcNow)
     {
-        _startFlow = startFlow;
+        _flow = flow;
         _states = states;
         _timeoutsManager = timeoutsManager;
         _subflowExecutions = subflowExecutions;
@@ -213,7 +213,7 @@ public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
         Context.Scope.SetRoot();
         // if the flow throws, the exception ends up in the flow's task, also when it throws before it returns a task.
         // Completion passes it on to the host, so the wait for the task ignores it
-        _flowTask = Safe.Try(() => _startFlow(param, Context), onError: Task.FromException<TResult>);
+        _flowTask = Safe.Try(() => _flow(param, Context), onError: Task.FromException<TResult>);
         await Safe.Try(() => _flowTask);
         _subflowExecutions.Completed(subflow);
     }

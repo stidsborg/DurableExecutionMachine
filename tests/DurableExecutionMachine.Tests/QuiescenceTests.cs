@@ -48,7 +48,7 @@ public class QuiescenceTests
 
     private static StateMachine<string, string> NewStateMachine(Gates gates, bool waitForMessageFirst)
         => new StateMachineFactory<string, string>().New(
-            startFlow: async (_, ctx) =>
+            flow: async (_, ctx) =>
             {
                 if (waitForMessageFirst)
                     await ctx.Message<string>();
