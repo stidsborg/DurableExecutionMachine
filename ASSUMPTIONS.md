@@ -18,6 +18,12 @@ first serialization — not as it was when it was captured or delivered.
 Values are serialized with the `ISerializer` given to `StateMachineFactory`, by default `System.Text.Json`, using their
 runtime type (`result.GetType()`). The type is stored by name and resolved with `Type.GetType` on deserialization.
 
+A result captured as a collection interface, e.g. `IReadOnlyList<int>`, is stored as that interface instead, so on replay
+it can be another collection than the one that was captured.
+
+A captured LINQ query is run by the serializer and again each time the flow enumerates it. If it does not give the same
+elements each time, the flow sees other elements than those stored, so capture it with `ToList()`.
+
 The state does not record which serializer wrote it, so it must be deserialized with the same one.
 
 Because serialization is lazy, a value that cannot be serialized fails on the next sync, where the host's
