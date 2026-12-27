@@ -77,7 +77,7 @@ public class StateMachineStatusTests
         var stm = new StateMachineFactory<string, string>().New(
             flow: async (_, ctx) =>
             {
-                await ctx.Message<string>();
+                await ctx.Message<string>(flush: false);
                 throw new InvalidOperationException("boom");
             }
         );
@@ -135,7 +135,7 @@ public class StateMachineStatusTests
                     return 1;
                 }, flush: false);
 
-                return await ctx.Message<string>();
+                return await ctx.Message<string>(flush: false);
             }
         );
 }

@@ -40,6 +40,32 @@ means (e.g. `Task.WhenAll` over helpers that share the context) makes their ids 
 Changing a flow's code — e.g. inserting a `Capture` before an existing one — shifts the ids of later calls and
 breaks replay of executions that are already in flight. This is a known and accepted limitation.
 
+## With `flush: false`, the flow can act on something a restart changes
+
+By default (`flush: true`), `Context.Capture`, `Context.Message` and `Context.Delay` return only once the host has
+persisted their result. With `flush: false` they return at once. Until a later sync, a restart can then change the
+result: a capture runs again, a wait gets another message or times out, and in a `Context.WhenAny` a delay that had
+fired is cancelled instead. If the flow has already caused an external effect based on the first result, that effect
+belongs to a path the flow no longer takes.
+
+A sync persists the whole machine, so of several waits in a row only the last one needs `flush: true`. Effects that
+the host commits together with the state, such as messages sent through its outbox, do not need it at all.
+
+Two things are not synced before the flow sees them:
+
+- The parameter the flow is started with.
+- A cancellation from `Context.WhenAny`, which is not stored. A losing child that catches it and causes an external
+  effect can do so before the winner is persisted.
+
+## An external effect comes after the last wait of its capture
+
+A capture without a stored result runs again on every replay, also while it waits. An external effect that comes
+before a `Context.Message` or `Context.Delay` in the same capture is then repeated each time the machine is resumed
+during that wait. Place it after the capture's last wait, or in a capture of its own. This also applies to the children
+of `Context.WhenAll` and `Context.WhenAny`, as each child is a capture.
+
+An effect can still be repeated once if the machine stops before the result is persisted.
+
 ## A subflow waits for one thing at a time
 
 Flow code must await each `Context.Message` and `Context.Delay` before it starts the next one in the same subflow.

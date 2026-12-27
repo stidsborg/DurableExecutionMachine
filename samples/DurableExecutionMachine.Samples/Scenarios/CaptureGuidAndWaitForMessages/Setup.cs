@@ -29,6 +29,8 @@ public static class Setup
             Console.WriteLine("Delivering 'hey'");
             stm.DeliverMessage("hey");
 
+            // the flow asks for a sync after each message it receives
+            await SyncUntilQuiescent(stm, store);
             Console.WriteLine($"Result: {stm.Completion()}");
 
             File.Delete(FilePath);

@@ -97,9 +97,10 @@ public class Context
     
     // cancellationToken is meant for a token handed out by WhenAny, so a losing child stops waiting. its cancellation is not stored:
     // on replay the stored winner cancels the losers again. any other token would make a replay take a different path.
-    // a wait for a message that no message matches, so only its timeout or a cancellation ends it
-    public Task Delay(TimeSpan delay, CancellationToken cancellationToken = default)
-        => Message<object>(_ => false, delay, cancellationToken);
+    // a wait for a message that no message matches, so only its timeout or a cancellation ends it.
+    // flush as for Message: in a WhenAny, a delay that fired but is not synced can be cancelled instead after a restart
+    public Task Delay(TimeSpan delay, CancellationToken cancellationToken = default, bool flush = true)
+        => Message<object>(_ => false, delay, cancellationToken, flush);
     
     // runs subTask as a subflow of its own, with its result captured: SubflowExecutions counts it from here until it completes.
     // it runs concurrently only because the caller starts several before awaiting them.
@@ -230,21 +231,22 @@ public class Context
     }
 
     // without a timeout the flow waits until a matching message arrives, so the result is never null.
-    // cancellationToken is meant for a token handed out by WhenAny, as for Delay
-    public async Task<TMessage> Message<TMessage>(CancellationToken cancellationToken = default) where TMessage : class
-        => (await WaitForMessage<TMessage>(filter: null, timeout: null, cancellationToken))!;
+    // cancellationToken is meant for a token handed out by WhenAny, as for Delay.
+    // with flush the message or timeout is synced before the flow sees it, so a restart cannot give the flow another one
+    public async Task<TMessage> Message<TMessage>(CancellationToken cancellationToken = default, bool flush = true) where TMessage : class
+        => (await WaitForMessage<TMessage>(filter: null, timeout: null, cancellationToken, flush))!;
 
-    public async Task<TMessage> Message<TMessage>(Func<TMessage, bool> filter, CancellationToken cancellationToken = default) where TMessage : class
-        => (await WaitForMessage(filter, timeout: null, cancellationToken))!;
+    public async Task<TMessage> Message<TMessage>(Func<TMessage, bool> filter, CancellationToken cancellationToken = default, bool flush = true) where TMessage : class
+        => (await WaitForMessage(filter, timeout: null, cancellationToken, flush))!;
 
     // with a timeout the result is null when no matching message arrives in time
-    public Task<TMessage?> Message<TMessage>(TimeSpan timeout, CancellationToken cancellationToken = default) where TMessage : class
-        => WaitForMessage<TMessage>(filter: null, timeout, cancellationToken);
+    public Task<TMessage?> Message<TMessage>(TimeSpan timeout, CancellationToken cancellationToken = default, bool flush = true) where TMessage : class
+        => WaitForMessage<TMessage>(filter: null, timeout, cancellationToken, flush);
 
-    public Task<TMessage?> Message<TMessage>(Func<TMessage, bool> filter, TimeSpan timeout, CancellationToken cancellationToken = default) where TMessage : class
-        => WaitForMessage(filter, timeout, cancellationToken);
+    public Task<TMessage?> Message<TMessage>(Func<TMessage, bool> filter, TimeSpan timeout, CancellationToken cancellationToken = default, bool flush = true) where TMessage : class
+        => WaitForMessage(filter, timeout, cancellationToken, flush);
 
-    private async Task<TMessage?> WaitForMessage<TMessage>(Func<TMessage, bool>? filter, TimeSpan? timeout, CancellationToken cancellationToken) where TMessage : class
+    private async Task<TMessage?> WaitForMessage<TMessage>(Func<TMessage, bool>? filter, TimeSpan? timeout, CancellationToken cancellationToken, bool flush) where TMessage : class
     {
         var messageId = Scope.GetNextId();
         var timeoutId = messageId.CreateChild(0);
@@ -252,12 +254,19 @@ public class Context
         if (_states.TryGet(messageId, out TMessage? existingMessage))
             return existingMessage;
 
-        return (TMessage?) await _messages.Subscribe(
+        var message = (TMessage?) await _messages.Subscribe(
             msg => msg is TMessage t && (filter == null || filter(t)),
             messageId,
             timeoutId,
             timeout == null ? null : _utcNow().Add(timeout.Value),
             cancellationToken
         );
+
+        // not reached by a cancellation, which must not sync: it is not stored, so on replay the wait is cancelled again,
+        // and a host that reloads the machine at each sync would never get past it
+        if (flush)
+            await _subflowExecutions.Current.WaitForSync();
+
+        return message;
     }
 }
