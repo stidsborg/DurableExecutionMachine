@@ -51,7 +51,7 @@ public class QuiescenceTests
             flow: async (_, ctx) =>
             {
                 if (waitForMessageFirst)
-                    await ctx.Message<string>();
+                    await ctx.Message<string>(flush: false);
 
                 await ctx.Capture(async () =>
                 {

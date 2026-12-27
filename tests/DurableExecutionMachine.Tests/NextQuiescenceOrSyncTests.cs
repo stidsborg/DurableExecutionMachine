@@ -91,7 +91,7 @@ public class NextQuiescenceOrSyncTests
                     return 1;
                 }, flush: false);
 
-                return await ctx.Message<string>();
+                return await ctx.Message<string>(flush: false);
             }
         );
 }

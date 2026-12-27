@@ -35,7 +35,7 @@ public class DueTimeoutTests
     private static readonly StateMachineFactory<string, string> Factory = new();
 
     private static async Task<string> RunFlow(string param, Context ctx)
-        => await ctx.Message<string>(timeout: TimeSpan.FromMilliseconds(500)) ?? "timed out";
+        => await ctx.Message<string>(timeout: TimeSpan.FromMilliseconds(500), flush: false) ?? "timed out";
 
     private static async Task<byte[]> PersistUntilTheTimeoutIsDue()
     {

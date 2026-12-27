@@ -124,7 +124,7 @@ public class StateMachine<TParam, TResult> : IDisposable where TParam : notnull
 
     /// <summary>
     /// Starts a sync: returns the snapshot for the host to persist, which covers every sync requested so far.
-    /// A flow that requested a sync (a <c>Capture</c> with <c>flush: true</c>) continues once the host calls <see cref="CompleteSync"/>.
+    /// A flow that requested a sync (a <c>Capture</c>, <c>Message</c> or <c>Delay</c> with <c>flush: true</c>) continues once the host calls <see cref="CompleteSync"/>.
     /// The host calls <see cref="StartSync"/> and <see cref="CompleteSync"/> alternately and never concurrently.
     /// </summary>
     public SerializedStateMachine StartSync()

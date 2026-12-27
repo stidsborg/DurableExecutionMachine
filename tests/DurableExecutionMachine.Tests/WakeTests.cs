@@ -46,8 +46,8 @@ public class WakeTests
         var stm = StartWithoutContinuations(
             ctx => ctx.WhenAll(
                 [
-                    () => ctx.Message<string>(msg => msg == "first"),
-                    () => ctx.Message<string>(msg => msg == "second")
+                    () => ctx.Message<string>(msg => msg == "first", flush: false),
+                    () => ctx.Message<string>(msg => msg == "second", flush: false)
                 ],
                 flush: false
             ),
@@ -75,8 +75,8 @@ public class WakeTests
         var stm = StartWithoutContinuations(
             ctx => ctx.WhenAny(
                 [
-                    ct => ctx.Message<string>(msg => msg == "loser", ct),
-                    ct => ctx.Message<string>(msg => msg == "winner", ct)
+                    ct => ctx.Message<string>(msg => msg == "loser", ct, flush: false),
+                    ct => ctx.Message<string>(msg => msg == "winner", ct, flush: false)
                 ],
                 flush: false
             ),

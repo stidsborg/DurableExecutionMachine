@@ -189,7 +189,7 @@ public class MessagesTests
         => new StateMachineFactory<string, string>().New(
             flow: async (_, ctx) =>
             {
-                var message = await ctx.Message<string>();
+                var message = await ctx.Message<string>(flush: false);
                 received.SetResult(message);
                 return message;
             }
