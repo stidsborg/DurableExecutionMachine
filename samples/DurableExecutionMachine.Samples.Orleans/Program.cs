@@ -5,9 +5,10 @@ using OrleansFlows;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-// Orleans' own logging is noisy for a demo like this
-builder.Logging.AddFilter("Orleans", LogLevel.Warning);
+// Orleans' own logging is noisy for a demo like this. with the dot, as "Orleans" would also match this sample's namespace, OrleansFlows
+builder.Logging.AddFilter("Orleans.", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
+builder.Logging.AddFilter("Polly", LogLevel.Warning);
 
 builder.Services.AddSingleton<OrderServices>();
 // everything is kept in memory. swapping in persistent grain storage and reminders makes the flows durable
