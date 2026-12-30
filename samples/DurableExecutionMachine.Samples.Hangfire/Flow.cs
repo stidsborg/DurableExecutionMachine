@@ -2,6 +2,7 @@ using DurableExecutionMachine.Flows;
 using DurableExecutionMachine.Hosting;
 using Hangfire;
 using Hangfire.Server;
+using Hangfire.States;
 
 namespace HangfireFlows;
 
@@ -9,7 +10,7 @@ namespace HangfireFlows;
 /// A Hangfire job whose Run method is a durable execution.
 /// Hangfire owns the durability: the machine's serialized bytes are a parameter of the job, which is saved each time the flow asks for a sync.
 /// A job that is run again, e.g. because its server crashed, is the same job with the same parameters, so it runs on from the bytes saved last.
-/// When every part of the flow waits, the run ends and the job is scheduled for when the wait is over (see <see cref="WakeUpAttribute"/>),
+/// When every part of the flow waits, the run ends and the job is scheduled for when the wait is over,
 /// so a flow that waits does not take up a worker.
 /// </summary>
 /// <remarks>
@@ -17,7 +18,6 @@ namespace HangfireFlows;
 /// A flow that throws has ended: its job fails and is not retried, as the failure is stored and a replay would only throw it again.
 /// A step that should be retried does so inside its capture. Hangfire retries the job when anything else fails, e.g. saving the machine.
 /// </remarks>
-[WakeUp]
 [AutomaticRetry(ExceptOn = [typeof(FatalWorkflowException), typeof(NotSupportedException)])]
 public abstract class Flow<TStart> where TStart : notnull
 {
@@ -69,7 +69,11 @@ public abstract class Flow<TStart> where TStart : notnull
             throw new NotSupportedException("The flow waits for a message without a timeout, but a job cannot be sent a message, so the wait would never end");
 
         Save(job, machine);
-        WakeUpAttribute.WakeUpAt(at, job);
+        // Hangfire rounds the time down to a whole second. the flow would still be waiting then, so it is set a second later
+        var waiting = new ScheduledState(at.AddSeconds(1)) { Reason = "The flow is waiting" };
+        new BackgroundJobClient(job.Storage).ChangeState(job.BackgroundJob.Id, waiting, ProcessingState.StateName);
+        // tells the worker that the job already has its next state
+        throw new JobAbortedException();
     }
 
     private static void Save(PerformContext job, byte[] machine)
