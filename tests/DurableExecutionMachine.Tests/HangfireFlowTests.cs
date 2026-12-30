@@ -52,7 +52,9 @@ public class HangfireFlowTests
     }
 
     [TestMethod]
-    public async Task Job_StopsAtItsNextSync_WhenItIsDeleted()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Job_StopsAtItsNextSync_WhenItIsDeleted(bool serverIsStopping)
     {
         using var storage = new InMemoryStorage();
         var steps = new Steps();
@@ -61,6 +63,11 @@ public class HangfireFlowTests
         var jobId = Enqueue<TwoStepFlow>(storage);
         await steps.FirstStarted.Task;
         new BackgroundJobClient(storage).Delete(jobId);
+        if (serverIsStopping)
+        {
+            server.SendStop();
+            await Task.Delay(200);
+        }
         steps.EndFirst.SetResult();
 
         await Task.Delay(500);
@@ -92,6 +99,21 @@ public class HangfireFlowTests
 
         await WaitFor(() => State(storage, jobId) == FailedState.StateName);
         StringAssert.Contains(FailureMessage(storage, jobId), "a job cannot be sent a message");
+    }
+
+    [TestMethod]
+    public async Task Job_StartsItsRetryCountOver_WhenItsFlowWaits()
+    {
+        using var storage = new InMemoryStorage();
+        var jobId = Enqueue<DelayFlow>(storage);
+        using var connection = storage.GetConnection();
+        // as if earlier runs had failed
+        connection.SetJobParameter(jobId, "RetryCount", "3");
+
+        using var server = StartServer(storage, new Steps());
+
+        await WaitFor(() => State(storage, jobId) == ScheduledState.StateName);
+        Assert.AreEqual("0", connection.GetJobParameter(jobId, "RetryCount"));
     }
 
     // the sample stores its jobs in a file, so it runs in a process of its own that is killed

@@ -30,6 +30,7 @@ public abstract class Flow<TStart> where TStart : notnull
     /// <summary>The job's method. Enqueue it with null for <paramref name="job"/>, which Hangfire replaces when it runs the job.</summary>
     public async Task Execute(TStart start, PerformContext job)
     {
+        var worker = CurrentWorker(job);
         var saved = job.GetJobParameter<byte[]?>(MachineParameter);
         // the machine only lives for the run. disposing it stops its timer
         using var stm = saved is null ? Factory.New(RunFlow) : Factory.Deserialize(RunFlow, saved);
@@ -47,7 +48,7 @@ public abstract class Flow<TStart> where TStart : notnull
 
             if (isSyncRequested)
             {
-                Save(job, stm.StartSync().States);
+                Save(job, worker, stm.StartSync().States);
                 stm.CompleteSync();
             }
             else if (status != StateMachineStatus.Running)
@@ -68,7 +69,9 @@ public abstract class Flow<TStart> where TStart : notnull
         if (resumeAt is not { } at)
             throw new NotSupportedException("The flow waits for a message without a timeout, but a job cannot be sent a message, so the wait would never end");
 
-        Save(job, machine);
+        Save(job, worker, machine);
+        // the run went well. Hangfire itself never starts the count over, so the failures of a long flow would add up until it is not retried
+        job.SetJobParameter("RetryCount", 0);
         // Hangfire rounds the time down to a whole second. the flow would still be waiting then, so it is set a second later
         var waiting = new ScheduledState(at.AddSeconds(1)) { Reason = "The flow is waiting" };
         new BackgroundJobClient(job.Storage).ChangeState(job.BackgroundJob.Id, waiting, ProcessingState.StateName);
@@ -76,21 +79,19 @@ public abstract class Flow<TStart> where TStart : notnull
         throw new JobAbortedException();
     }
 
-    private static void Save(PerformContext job, byte[] machine)
+    private static void Save(PerformContext job, string? worker, byte[] machine)
     {
-        try
-        {
-            // throws a JobAbortedException if the job is no longer this worker's: it has been deleted, or Hangfire took the worker for dead
-            // and gave the job to another one, whose progress must not be overwritten
-            job.CancellationToken.ThrowIfCancellationRequested();
-        }
-        catch (OperationCanceledException e) when (e is not JobAbortedException)
-        {
-            // the server is stopping. the machine is still saved, as the step that was running would otherwise be repeated
-        }
+        // the job is no longer this worker's: it has been deleted, or Hangfire took the worker for dead and gave the job to another one,
+        // whose progress must not be overwritten. the job's cancellation token does not tell when the server is stopping
+        if (worker is null || CurrentWorker(job) != worker)
+            throw new JobAbortedException();
 
         job.SetJobParameter(MachineParameter, machine);
     }
+
+    // null if no worker is processing the job
+    private static string? CurrentWorker(PerformContext job)
+        => job.Connection.GetStateData(job.BackgroundJob.Id)?.Data.TryGetValue("WorkerId", out var worker) == true ? worker : null;
 
     private async Task<Unit> RunFlow(TStart start, Context ctx)
     {
