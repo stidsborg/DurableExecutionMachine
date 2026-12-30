@@ -5,7 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-// stop the sample at any time, also by killing it, and start it again: the orders run on from the last step that was saved
+// stop the sample at any time, also by killing it, and start it again: the orders run on from the last step that was saved.
+// in rare cases a kill loses an order, as this storage does not change a job's state and put it in the queue in one transaction
 var database = args.FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "orders.db");
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -30,6 +31,8 @@ using var host = builder.Build();
 var jobs = host.Services.GetRequiredService<IBackgroundJobClient>();
 var monitor = host.Services.GetRequiredService<JobStorage>().GetMonitoringApi();
 var log = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Demo");
+// cancelled by ctrl+c
+var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
 
 bool IsAnyOrderUnfinished() => monitor.GetStatistics() is not { Enqueued: 0, Processing: 0, Scheduled: 0 };
 
@@ -43,7 +46,7 @@ else
 }
 
 await host.StartAsync();
-while (IsAnyOrderUnfinished())
+while (IsAnyOrderUnfinished() && !stopping.IsCancellationRequested)
     await Task.Delay(500);
 
 await host.StopAsync();
