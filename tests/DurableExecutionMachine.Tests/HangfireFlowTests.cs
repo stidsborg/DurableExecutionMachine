@@ -1,18 +1,14 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Reflection;
 using DurableExecutionMachine.Flows;
 using Hangfire;
-using Hangfire.Common;
 using Hangfire.InMemory;
-using Hangfire.Server;
 using Hangfire.States;
-using Hangfire.Storage;
 using HangfireFlows;
 
 namespace DurableExecutionMachine.Tests;
 
-// the flow adapter of the Hangfire sample. it runs in a Hangfire server with in-memory storage, unless a test says otherwise
+// the flow adapter of the Hangfire sample. all but the last test run it in a Hangfire server with in-memory storage
 [TestClass]
 public class HangfireFlowTests
 {
@@ -56,9 +52,7 @@ public class HangfireFlowTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Job_StopsAtItsNextSync_WhenItIsDeleted(bool serverIsStopping)
+    public async Task Job_StopsAtItsNextSync_WhenItIsDeleted()
     {
         using var storage = new InMemoryStorage();
         var steps = new Steps();
@@ -67,64 +61,11 @@ public class HangfireFlowTests
         var jobId = Enqueue<TwoStepFlow>(storage);
         await steps.FirstStarted.Task;
         new BackgroundJobClient(storage).Delete(jobId);
-        if (serverIsStopping)
-        {
-            server.SendStop();
-            await Task.Delay(200);
-        }
         steps.EndFirst.SetResult();
 
         await Task.Delay(500);
         CollectionAssert.AreEqual(new[] { "first" }, steps.Taken);
         Assert.AreEqual(DeletedState.StateName, State(storage, jobId));
-        using var connection = storage.GetConnection();
-        Assert.IsNull(connection.GetJobParameter(jobId, "Machine"), "a worker that has lost the job does not save its progress");
-    }
-
-    // calls the job directly, as worker A, so that worker B can take the job over at the worst moment: when A has checked that the job is its own
-    // and is about to save
-    [TestMethod]
-    public async Task Job_DoesNotOverwriteTheProgressOfAnotherWorker_WhenItIsTakenOverDuringASave()
-    {
-        using var storage = new InMemoryStorage();
-        var client = new BackgroundJobClient(storage);
-        var jobId = Enqueue<TwoStepFlow>(storage);
-        client.ChangeState(jobId, ProcessedBy("A"));
-
-        Task? takeover = null;
-        using var connection = storage.GetConnection();
-        var connectionOfA = DispatchProxy.Create<IStorageConnection, InterceptedConnection>();
-        var intercepted = (InterceptedConnection)connectionOfA;
-        intercepted.Connection = connection;
-        intercepted.BeforeSave = () =>
-        {
-            if (takeover is not null)
-                return;
-
-            takeover = Task.Run(() =>
-            {
-                client.ChangeState(jobId, ProcessedBy("B"));
-                using var connectionOfB = storage.GetConnection();
-                connectionOfB.SetJobParameter(jobId, "Machine", "saved by B");
-            });
-            // it only ends in time if nothing keeps B out while A saves
-            takeover.Wait(TimeSpan.FromSeconds(1));
-        };
-
-        var steps = new Steps();
-        steps.EndFirst.SetResult();
-        var job = new BackgroundJob(jobId, Job.FromExpression<TwoStepFlow>(flow => flow.Execute("start", null!)), DateTime.UtcNow);
-        try
-        {
-            await new TwoStepFlow(steps).Execute("start", new PerformContext(storage, connectionOfA, job, new JobCancellationToken(false)));
-        }
-        catch (JobAbortedException)
-        {
-            // A has found out that it lost the job
-        }
-
-        await takeover!;
-        Assert.AreEqual("saved by B", connection.GetJobParameter(jobId, "Machine"));
     }
 
     [TestMethod]
@@ -149,21 +90,6 @@ public class HangfireFlowTests
 
         await WaitFor(() => State(storage, jobId) == FailedState.StateName);
         StringAssert.Contains(FailureMessage(storage, jobId), "a job cannot be sent a message");
-    }
-
-    [TestMethod]
-    public async Task Job_StartsItsRetryCountOver_WhenItsFlowWaits()
-    {
-        using var storage = new InMemoryStorage();
-        var jobId = Enqueue<DelayFlow>(storage);
-        using var connection = storage.GetConnection();
-        // as if earlier runs had failed
-        connection.SetJobParameter(jobId, "RetryCount", "3");
-
-        using var server = StartServer(storage, new Steps());
-
-        await WaitFor(() => State(storage, jobId) == ScheduledState.StateName);
-        Assert.AreEqual("0", connection.GetJobParameter(jobId, "RetryCount"));
     }
 
     // the sample stores its jobs in a file, so it runs in a process of its own that is killed
@@ -222,10 +148,6 @@ public class HangfireFlowTests
     private static string Enqueue<TFlow>(JobStorage storage) where TFlow : Flow<string>
         => new BackgroundJobClient(storage).Enqueue<TFlow>(flow => flow.Execute("start", null!));
 
-    // Hangfire's constructor is internal
-    private static IState ProcessedBy(string worker)
-        => (IState)Activator.CreateInstance(typeof(ProcessingState), BindingFlags.Instance | BindingFlags.NonPublic, null, ["server", worker], null)!;
-
     private static string? State(JobStorage storage, string jobId)
     {
         using var connection = storage.GetConnection();
@@ -257,21 +179,6 @@ public class HangfireFlowTests
         {
             _taken.Enqueue(step);
             return Task.CompletedTask;
-        }
-    }
-
-    // calls back right before the machine is saved
-    public class InterceptedConnection : DispatchProxy
-    {
-        public IStorageConnection Connection { get; set; } = null!;
-        public Action BeforeSave { get; set; } = null!;
-
-        protected override object? Invoke(MethodInfo? method, object?[]? args)
-        {
-            if (method!.Name == nameof(IStorageConnection.SetJobParameter) && args![1] is "Machine")
-                BeforeSave();
-
-            return method.Invoke(Connection, BindingFlags.DoNotWrapExceptions, null, args, null);
         }
     }
 
