@@ -3,6 +3,7 @@ using DurableExecutionMachine.Hosting;
 using Hangfire;
 using Hangfire.Server;
 using Hangfire.States;
+using Hangfire.Storage;
 
 namespace HangfireFlows;
 
@@ -31,6 +32,8 @@ public abstract class Flow<TStart> where TStart : notnull
     public async Task Execute(TStart start, PerformContext job)
     {
         var worker = CurrentWorker(job);
+        // ends the run if the job was lost before the id was read, as it could then be another worker's
+        job.CancellationToken.ThrowIfCancellationRequested();
         var saved = job.GetJobParameter<byte[]?>(MachineParameter);
         // the machine only lives for the run. disposing it stops its timer
         using var stm = saved is null ? Factory.New(RunFlow) : Factory.Deserialize(RunFlow, saved);
@@ -72,8 +75,7 @@ public abstract class Flow<TStart> where TStart : notnull
         Save(job, worker, machine);
         // the run went well. Hangfire itself never starts the count over, so the failures of a long flow would add up until it is not retried
         job.SetJobParameter("RetryCount", 0);
-        // Hangfire rounds the time down to a whole second. the flow would still be waiting then, so it is set a second later
-        var waiting = new ScheduledState(at.AddSeconds(1)) { Reason = "The flow is waiting" };
+        var waiting = new ScheduledState(at) { Reason = "The flow is waiting" };
         new BackgroundJobClient(job.Storage).ChangeState(job.BackgroundJob.Id, waiting, ProcessingState.StateName);
         // tells the worker that the job already has its next state
         throw new JobAbortedException();
@@ -81,9 +83,12 @@ public abstract class Flow<TStart> where TStart : notnull
 
     private static void Save(PerformContext job, string? worker, byte[] machine)
     {
+        // Hangfire gives a job to another worker only under this lock, so that cannot happen between the check and the write
+        using var _ = job.Connection.AcquireDistributedJobLock(job.BackgroundJob.Id, TimeSpan.FromSeconds(15));
+
         // the job is no longer this worker's: it has been deleted, or Hangfire took the worker for dead and gave the job to another one,
         // whose progress must not be overwritten. the job's cancellation token does not tell when the server is stopping
-        if (worker is null || CurrentWorker(job) != worker)
+        if (CurrentWorker(job) != worker)
             throw new JobAbortedException();
 
         job.SetJobParameter(MachineParameter, machine);
